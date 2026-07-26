@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+.eggs/
+*.egg
+.venv/
+venv/
+env/
+
+# Go
+*.exe
+*.out
+vendor/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Docker
+*.log
+
+# Environment
+infrastructure/.env
+.env
+*.local
+
+# Data (bind mounts from containers)
+data/
+*.db
+*.sqlite
+
+# NOTE: ./data/ contains all container data (PostgreSQL, Qdrant, MinIO,
+# Ollama models, Prometheus, Grafana). It persists across docker compose down -v.
+# Do NOT commit this directory. It's generated at runtime.
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,358 @@
+{
+  "id": "acmecorp",
+  "realm": "acmecorp",
+  "displayName": "AcmeCorp — Enterprise RAG Platform",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": true,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "maxFailureWaitSeconds": 900,
+  "minimumQuickLoginWaitSeconds": 60,
+  "waitIncrementSeconds": 60,
+  "quickLoginCheckMilliSeconds": 1000,
+  "maxDeltaTimeSeconds": 43200,
+  "failureFactor": 5,
+  "roles": {
+    "realm": [
+      { "name": "rag-admin", "description": "Full system administration" },
+      { "name": "rag-editor", "description": "Upload documents, manage pipelines" },
+      { "name": "rag-viewer", "description": "Query access only" },
+      { "name": "rag-platform-admin", "description": "Platform-level access across all tenants" }
+    ]
+  },
+  "groups": [
+    {
+      "name": "acmecorp",
+      "path": "/acmecorp",
+      "subGroups": [
+        {
+          "name": "Engineering",
+          "path": "/acmecorp/Engineering",
+          "subGroups": [
+            {
+              "name": "Platform Engineering",
+              "path": "/acmecorp/Engineering/Platform Engineering",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Engineering/Platform Engineering/admin", "realmRoles": ["rag-admin"] },
+                { "name": "editor", "path": "/acmecorp/Engineering/Platform Engineering/editor", "realmRoles": ["rag-editor"] },
+                { "name": "viewer", "path": "/acmecorp/Engineering/Platform Engineering/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            },
+            {
+              "name": "Product Engineering",
+              "path": "/acmecorp/Engineering/Product Engineering",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/Engineering/Product Engineering/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            },
+            {
+              "name": "AI-ML",
+              "path": "/acmecorp/Engineering/AI-ML",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Engineering/AI-ML/admin", "realmRoles": ["rag-admin"] }
+              ]
+            },
+            {
+              "name": "Architecture",
+              "path": "/acmecorp/Engineering/Architecture",
+              "subGroups": [
+                { "name": "editor", "path": "/acmecorp/Engineering/Architecture/editor", "realmRoles": ["rag-editor"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "HR",
+          "path": "/acmecorp/HR",
+          "subGroups": [
+            {
+              "name": "Compensation & Benefits",
+              "path": "/acmecorp/HR/Compensation & Benefits",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/HR/Compensation & Benefits/admin", "realmRoles": ["rag-admin"] }
+              ]
+            },
+            {
+              "name": "People Operations",
+              "path": "/acmecorp/HR/People Operations",
+              "subGroups": [
+                { "name": "editor", "path": "/acmecorp/HR/People Operations/editor", "realmRoles": ["rag-editor"] }
+              ]
+            },
+            {
+              "name": "Talent Acquisition",
+              "path": "/acmecorp/HR/Talent Acquisition",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/HR/Talent Acquisition/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Legal",
+          "path": "/acmecorp/Legal",
+          "subGroups": [
+            {
+              "name": "Corporate Legal",
+              "path": "/acmecorp/Legal/Corporate Legal",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Legal/Corporate Legal/admin", "realmRoles": ["rag-admin"] },
+                { "name": "editor", "path": "/acmecorp/Legal/Corporate Legal/editor", "realmRoles": ["rag-editor"] }
+              ]
+            },
+            {
+              "name": "Compliance",
+              "path": "/acmecorp/Legal/Compliance",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Legal/Compliance/admin", "realmRoles": ["rag-admin"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Finance",
+          "path": "/acmecorp/Finance",
+          "subGroups": [
+            {
+              "name": "Corporate Finance",
+              "path": "/acmecorp/Finance/Corporate Finance",
+              "subGroups": [
+                { "name": "editor", "path": "/acmecorp/Finance/Corporate Finance/editor", "realmRoles": ["rag-editor"] }
+              ]
+            },
+            {
+              "name": "Internal Audit",
+              "path": "/acmecorp/Finance/Internal Audit",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/Finance/Internal Audit/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Sales",
+          "path": "/acmecorp/Sales",
+          "subGroups": [
+            {
+              "name": "Enterprise Sales",
+              "path": "/acmecorp/Sales/Enterprise Sales",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Sales/Enterprise Sales/admin", "realmRoles": ["rag-admin"] }
+              ]
+            },
+            {
+              "name": "Sales Engineering",
+              "path": "/acmecorp/Sales/Sales Engineering",
+              "subGroups": [
+                { "name": "editor", "path": "/acmecorp/Sales/Sales Engineering/editor", "realmRoles": ["rag-editor"] }
+              ]
+            },
+            {
+              "name": "Customer Success",
+              "path": "/acmecorp/Sales/Customer Success",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/Sales/Customer Success/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Operations",
+          "path": "/acmecorp/Operations",
+          "subGroups": [
+            {
+              "name": "IT Operations",
+              "path": "/acmecorp/Operations/IT Operations",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Operations/IT Operations/admin", "realmRoles": ["rag-admin"] }
+              ]
+            },
+            {
+              "name": "Network Operations",
+              "path": "/acmecorp/Operations/Network Operations",
+              "subGroups": [
+                { "name": "editor", "path": "/acmecorp/Operations/Network Operations/editor", "realmRoles": ["rag-editor"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Support",
+          "path": "/acmecorp/Support",
+          "subGroups": [
+            {
+              "name": "Tier 3 / Escalations",
+              "path": "/acmecorp/Support/Tier 3 / Escalations",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/Support/Tier 3 / Escalations/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            },
+            {
+              "name": "Tier 1 Support",
+              "path": "/acmecorp/Support/Tier 1 Support",
+              "subGroups": [
+                { "name": "viewer", "path": "/acmecorp/Support/Tier 1 Support/viewer", "realmRoles": ["rag-viewer"] }
+              ]
+            }
+          ]
+        },
+        {
+          "name": "Executive",
+          "path": "/acmecorp/Executive",
+          "subGroups": [
+            {
+              "name": "C-Suite",
+              "path": "/acmecorp/Executive/C-Suite",
+              "subGroups": [
+                { "name": "admin", "path": "/acmecorp/Executive/C-Suite/admin", "realmRoles": ["rag-admin"] }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "platform",
+      "path": "/platform",
+      "subGroups": [
+        {
+          "name": "Infrastructure",
+          "path": "/platform/Infrastructure",
+          "subGroups": [
+            { "name": "admin", "path": "/platform/Infrastructure/admin", "realmRoles": ["rag-platform-admin", "rag-admin"] }
+          ]
+        },
+        {
+          "name": "DevOps",
+          "path": "/platform/DevOps",
+          "subGroups": [
+            { "name": "admin", "path": "/platform/DevOps/admin", "realmRoles": ["rag-platform-admin", "rag-admin"] }
+          ]
+        },
+        {
+          "name": "Monitoring",
+          "path": "/platform/Monitoring",
+          "subGroups": [
+            { "name": "admin", "path": "/platform/Monitoring/admin", "realmRoles": ["rag-platform-admin", "rag-admin"] }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "auditpartners",
+      "path": "/auditpartners",
+      "subGroups": [
+        {
+          "name": "Audit Team",
+          "path": "/auditpartners/Audit Team",
+          "subGroups": [
+            { "name": "viewer", "path": "/auditpartners/Audit Team/viewer", "realmRoles": ["rag-viewer"] }
+          ]
+        }
+      ]
+    }
+  ],
+  "defaultRole": {
+    "name": "default-roles-acmecorp",
+    "description": "Default roles for AcmeCorp RAG Platform",
+    "composite": true,
+    "clientRole": false,
+    "containerId": "acmecorp"
+  },
+  "clients": [
+    {
+      "clientId": "rag-api",
+      "name": "RAG Pipeline API",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "serviceAccountsEnabled": true,
+      "authorizationServicesEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "rag-api-secret-change-in-production",
+      "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access", "microprofile-jwt"]
+    },
+    {
+      "clientId": "rag-ui",
+      "name": "RAG Chat UI",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["https://localhost:8443/*", "https://localhost:8443/"],
+      "webOrigins": ["https://localhost:8443", "+"],
+      "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access"]
+    },
+    {
+      "clientId": "portal",
+      "name": "AcmeCorp Internal Portal",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "redirectUris": ["https://localhost/*"],
+      "webOrigins": ["https://localhost"],
+      "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access"]
+    },
+    {
+      "clientId": "outline",
+      "name": "Outline Wiki",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "outline-oidc-secret-change-in-prod",
+      "redirectUris": ["https://localhost:3003/auth/oidc.callback"],
+      "webOrigins": ["https://localhost:3003"],
+      "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
+      "optionalClientScopes": ["address", "phone", "offline_access"]
+    }
+  ],
+  "users": [
+    { "username": "alice.chen", "email": "alice.chen@acmecorp.com", "firstName": "Alice", "lastName": "Chen", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10000"] } },
+    { "username": "bob.martinez", "email": "bob.martinez@acmecorp.com", "firstName": "Bob", "lastName": "Martinez", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10001"] } },
+    { "username": "raj.patel", "email": "raj.patel@acmecorp.com", "firstName": "Raj", "lastName": "Patel", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Product Engineering/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10002"] } },
+    { "username": "ming.zhao", "email": "ming.zhao@acmecorp.com", "firstName": "Ming", "lastName": "Zhao", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10003"] } },
+    { "username": "grace.liu", "email": "grace.liu@acmecorp.com", "firstName": "Grace", "lastName": "Liu", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/AI-ML/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10004"] } },
+    { "username": "carlos.rivera", "email": "carlos.rivera@acmecorp.com", "firstName": "Carlos", "lastName": "Rivera", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Architecture/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10005"] } },
+    { "username": "dave.thompson", "email": "dave.thompson@acmecorp.com", "firstName": "Dave", "lastName": "Thompson", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/HR/Compensation & Benefits/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["HR"], "employee_id": ["EMP-10006"] } },
+    { "username": "maria.garcia", "email": "maria.garcia@acmecorp.com", "firstName": "Maria", "lastName": "Garcia", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/HR/People Operations/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["HR"], "employee_id": ["EMP-10007"] } },
+    { "username": "james.wilson", "email": "james.wilson@acmecorp.com", "firstName": "James", "lastName": "Wilson", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/HR/Talent Acquisition/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["HR"], "employee_id": ["EMP-10008"] } },
+    { "username": "sarah.mitchell", "email": "sarah.mitchell@acmecorp.com", "firstName": "Sarah", "lastName": "Mitchell", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Legal/Corporate Legal/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Legal"], "employee_id": ["EMP-10009"] } },
+    { "username": "frank.okonkwo", "email": "frank.okonkwo@acmecorp.com", "firstName": "Frank", "lastName": "Okonkwo", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Legal/Compliance/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Legal"], "employee_id": ["EMP-10010"] } },
+    { "username": "diana.chen", "email": "diana.chen@acmecorp.com", "firstName": "Diana", "lastName": "Chen", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Legal/Corporate Legal/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Legal"], "employee_id": ["EMP-10011"] } },
+    { "username": "rachel.kim", "email": "rachel.kim@acmecorp.com", "firstName": "Rachel", "lastName": "Kim", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Finance/Corporate Finance/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Finance"], "employee_id": ["EMP-10012"] } },
+    { "username": "tom.baker", "email": "tom.baker@acmecorp.com", "firstName": "Tom", "lastName": "Baker", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Finance/Internal Audit/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Finance"], "employee_id": ["EMP-10013"] } },
+    { "username": "jennifer.nguyen", "email": "jennifer.nguyen@acmecorp.com", "firstName": "Jennifer", "lastName": "Nguyen", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Sales/Enterprise Sales/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Sales"], "employee_id": ["EMP-10014"] } },
+    { "username": "chris.odonnell", "email": "chris.odonnell@acmecorp.com", "firstName": "Chris", "lastName": "O'Donnell", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Sales/Sales Engineering/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Sales"], "employee_id": ["EMP-10015"] } },
+    { "username": "kevin.lee", "email": "kevin.lee@acmecorp.com", "firstName": "Kevin", "lastName": "Lee", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Sales/Customer Success/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Sales"], "employee_id": ["EMP-10016"] } },
+    { "username": "eve.nakamura", "email": "eve.nakamura@acmecorp.com", "firstName": "Eve", "lastName": "Nakamura", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Operations/IT Operations/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Operations"], "employee_id": ["EMP-10017"] } },
+    { "username": "peter.zhang", "email": "peter.zhang@acmecorp.com", "firstName": "Peter", "lastName": "Zhang", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Operations/Network Operations/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Operations"], "employee_id": ["EMP-10018"] } },
+    { "username": "olivia.brown", "email": "olivia.brown@acmecorp.com", "firstName": "Olivia", "lastName": "Brown", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Support/Tier 3 / Escalations/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Support"], "employee_id": ["EMP-10019"] } },
+    { "username": "alex.turner", "email": "alex.turner@acmecorp.com", "firstName": "Alex", "lastName": "Turner", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Support/Tier 1 Support/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Support"], "employee_id": ["EMP-10020"] } },
+    { "username": "janet.williams", "email": "janet.williams@acmecorp.com", "firstName": "Janet", "lastName": "Williams", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Executive/C-Suite/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Executive"], "employee_id": ["EMP-10021"] } },
+    { "username": "mark.johnson", "email": "mark.johnson@acmecorp.com", "firstName": "Mark", "lastName": "Johnson", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Executive/C-Suite/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Executive"], "employee_id": ["EMP-10022"] } },
+    { "username": "admin", "email": "admin@acmecorp.com", "firstName": "System", "lastName": "Admin", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/platform/Infrastructure/admin"], "attributes": { "tenant_id": ["tenant-platform"], "department": ["Platform Engineering"], "employee_id": ["EMP-10023"] } },
+    { "username": "devops", "email": "devops@acmecorp.com", "firstName": "DevOps", "lastName": "Bot", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/platform/DevOps/admin"], "attributes": { "tenant_id": ["tenant-platform"], "department": ["Platform Engineering"], "employee_id": ["EMP-10024"] } },
+    { "username": "oncall", "email": "oncall@acmecorp.com", "firstName": "OnCall", "lastName": "Rotation", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/platform/Monitoring/admin"], "attributes": { "tenant_id": ["tenant-platform"], "department": ["Platform Engineering"], "employee_id": ["EMP-10025"] } },
+    { "username": "auditor.smith", "email": "pat.smith@auditpartners.com", "firstName": "Pat", "lastName": "Smith", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/auditpartners/Audit Team/viewer"], "attributes": { "tenant_id": ["tenant-auditpartners"], "department": ["External Audit"], "employee_id": ["EMP-10026"] } },
+    { "username": "auditor.jones", "email": "casey.jones@auditpartners.com", "firstName": "Casey", "lastName": "Jones", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/auditpartners/Audit Team/viewer"], "attributes": { "tenant_id": ["tenant-auditpartners"], "department": ["External Audit"], "employee_id": ["EMP-10027"] } }
+  ]
+}

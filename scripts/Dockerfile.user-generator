@@ -1,0 +1,9 @@
+FROM python:3.11-slim
+
+RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple faker psycopg2-binary
+
+COPY generate_users.py /app/generate_users.py
+
+WORKDIR /app
+
+ENTRYPOINT ["python", "/app/generate_users.py"]

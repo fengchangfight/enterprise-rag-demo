@@ -1,0 +1,92 @@
+http:
+  routers:
+    ingestion-api:
+      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`)"
+      service: ingestion-api
+      entryPoints: ["web"]
+    query-api:
+      rule: "PathPrefix(`/api/v1/query`)"
+      service: query-api
+      entryPoints: ["web"]
+    chat-api:
+      rule: "PathPrefix(`/api/v1/chat`)"
+      service: query-api
+      entryPoints: ["websecure"]
+      tls: {}
+    chat-ui:
+      rule: "PathPrefix(`/copilot`)"
+      service: chat-ui
+      entryPoints: ["websecure"]
+      tls: {}
+      middlewares: ["copilot-strip"]
+    management-api:
+      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`)"
+      service: management-api
+      entryPoints: ["web"]
+    embedding-service:
+      rule: "PathPrefix(`/embed`)"
+      service: embedding-service
+      entryPoints: ["web"]
+    keycloak:
+      rule: "PathPrefix(`/realms/`) || PathPrefix(`/resources/`) || PathPrefix(`/js/`)"
+      service: keycloak
+      entryPoints: ["websecure"]
+      tls: {}
+      middlewares: ["keycloak-headers"]
+    portal:
+      rule: "PathPrefix(`/`)"
+      service: portal
+      entryPoints: ["websecure"]
+      tls: {}
+
+  services:
+    ingestion-api:
+      loadBalancer:
+        servers:
+          - url: "http://ingestion-api:8100"
+    query-api:
+      loadBalancer:
+        servers:
+          - url: "http://query-api:8200"
+    management-api:
+      loadBalancer:
+        servers:
+          - url: "http://management-api:8300"
+    embedding-service:
+      loadBalancer:
+        servers:
+          - url: "http://embedding-service:8400"
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: "http://keycloak:8080"
+    portal:
+      loadBalancer:
+        servers:
+          - url: "http://portal:80"
+    chat-ui:
+      loadBalancer:
+        servers:
+          - url: "http://chat-ui:80"
+
+  middlewares:
+    copilot-strip:
+      stripPrefix:
+        prefixes: ["/copilot"]
+    keycloak-headers:
+      headers:
+        customRequestHeaders:
+          X-Forwarded-Proto: "https"
+          X-Forwarded-Host: "localhost:8443"
+          X-Forwarded-Port: "8443"
+          Host: "localhost:8443"
+
+tls:
+  certificates:
+    - certFile: /etc/traefik/certs/localhost.crt
+      keyFile: /etc/traefik/certs/localhost.key
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/traefik/certs/localhost.crt
+        keyFile: /etc/traefik/certs/localhost.key

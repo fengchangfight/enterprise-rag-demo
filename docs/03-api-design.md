@@ -1,0 +1,488 @@
+# 03 — API Design
+
+## 1. Conventions
+
+| Aspect | Convention |
+|--------|-----------|
+| Base path | `/api/v1` |
+| Auth | Bearer JWT (Keycloak-issued) |
+| Content-Type | `application/json` |
+| Streaming | `text/event-stream` (SSE) |
+| Errors | RFC 7807 Problem Details |
+| Pagination | Cursor-based (`?cursor=xxx&limit=50`) |
+| Idempotency | `Idempotency-Key` header for mutating endpoints |
+| Tracing | `X-Trace-Id` header propagated through all services |
+
+## 2. Ingestion API (`ingestion-api:8100`)
+
+### 2.1 Register Data Source
+
+```
+POST /api/v1/sources
+```
+
+```json
+// Request
+{
+  "tenant_id": "uuid",
+  "source_type": "minio",
+  "name": "Corporate Documents Bucket",
+  "config": {
+    "endpoint": "minio:9000",
+    "bucket": "corporate-docs",
+    "prefix": "policies/",
+    "access_key": "minioadmin",
+    "secret_key": "changeme_minio_2024",
+    "file_extensions": [".pdf", ".docx", ".txt"]
+  },
+  "schedule": "0 2 * * *"  // optional: cron for periodic sync
+}
+
+// Response 201
+{
+  "source_id": "uuid",
+  "tenant_id": "uuid",
+  "source_type": "minio",
+  "name": "Corporate Documents Bucket",
+  "config": { ... },
+  "schedule": "0 2 * * *",
+  "status": "active",
+  "created_at": "ISO8601"
+}
+```
+
+### 2.2 Trigger Ingestion
+
+```
+POST /api/v1/ingest
+```
+
+```json
+// Request — source-based
+{
+  "tenant_id": "uuid",
+  "source_id": "uuid",
+  "mode": "full | incremental",
+  "filter": {
+    "modified_after": "ISO8601",
+    "file_pattern": "*.pdf"
+  }
+}
+
+// Request — manual upload
+{
+  "tenant_id": "uuid",
+  "source_type": "manual",
+  "document": {
+    "content_base64": "...",
+    "content_type": "text/plain",
+    "filename": "policy.txt"
+  },
+  "metadata": {
+    "title": "Data Retention Policy",
+    "classification": "internal",
+    "acl": {
+      "owner_id": "user-uuid",
+      "viewer_depts": ["engineering"]
+    }
+  }
+}
+
+// Response 202
+{
+  "ingestion_job_id": "uuid",
+  "tenant_id": "uuid",
+  "source_id": "uuid",
+  "status": "queued",
+  "created_at": "ISO8601",
+  "_links": {
+    "status": "/api/v1/ingest/{ingestion_job_id}/status"
+  }
+}
+```
+
+### 2.3 Get Ingestion Status
+
+```
+GET /api/v1/ingest/{job_id}/status
+```
+
+```json
+// Response 200
+{
+  "ingestion_job_id": "uuid",
+  "status": "running",
+  "total_docs": 42,
+  "processed_docs": 23,
+  "failed_docs": 1,
+  "errors": [
+    {
+      "doc_ref": "s3://bucket/broken.pdf",
+      "error": "PDF parsing failed: corrupt header"
+    }
+  ],
+  "started_at": "ISO8601",
+  "estimated_completion": "ISO8601"
+}
+```
+
+### 2.4 Get Document Status
+
+```
+GET /api/v1/documents/{doc_id}
+```
+
+```json
+// Response 200
+{
+  "doc_id": "uuid",
+  "tenant_id": "uuid",
+  "title": "Data Retention Policy",
+  "pipeline_status": "indexed",
+  "chunks_count": 42,
+  "source_type": "minio",
+  "source_ref": "s3://bucket/policies/retention.pdf",
+  "classification": "internal",
+  "created_at": "ISO8601",
+  "updated_at": "ISO8601"
+}
+```
+
+### 2.5 List Documents
+
+```
+GET /api/v1/documents?tenant_id=uuid&status=indexed&cursor=xxx&limit=50
+```
+
+```json
+// Response 200
+{
+  "items": [ { ... } ],
+  "total": 1042,
+  "next_cursor": "base64cursor",
+  "has_more": true
+}
+```
+
+### 2.6 Delete Document
+
+```
+DELETE /api/v1/documents/{doc_id}
+```
+
+```json
+// Response 202
+{
+  "doc_id": "uuid",
+  "status": "deleting",
+  "message": "Document queued for deletion from all indexes"
+}
+```
+
+## 3. Query API (`query-api:8200`)
+
+### 3.1 Sync Query
+
+```
+POST /api/v1/query
+```
+
+```json
+// Request
+{
+  "tenant_id": "uuid",
+  "query": "What is our data retention policy for customer PII?",
+  "pipeline_id": "uuid",          // optional: defaults to tenant default
+  "params": {                      // optional: overrides pipeline defaults
+    "top_k_retrieve": 20,
+    "top_k_rerank": 5,
+    "temperature": 0.3,
+    "max_tokens": 1024,
+    "filters": {
+      "classification": ["public", "internal"],
+      "source_type": ["minio"],
+      "date_range": {
+        "after": "2024-01-01"
+      }
+    }
+  },
+  "stream": false
+}
+
+// Response 200
+{
+  "query_id": "uuid",
+  "answer": "Our data retention policy for customer PII requires...",
+  "sources": [
+    {
+      "chunk_id": "uuid",
+      "doc_id": "uuid",
+      "title": "Data Retention Policy v3",
+      "content_snippet": "Customer PII must be retained for...",
+      "relevance_score": 0.94,
+      "page_number": 12
+    }
+  ],
+  "metadata": {
+    "model": "deepseek-r1:8b",
+    "retrieval_count": 50,
+    "reranked_count": 5,
+    "prompt_tokens": 1240,
+    "completion_tokens": 156,
+    "latency_ms": 2340,
+    "trace_id": "opentelemetry-trace-id"
+  }
+}
+```
+
+### 3.2 Streaming Query (SSE)
+
+```
+POST /api/v1/query/stream
+```
+
+```
+// SSE Events:
+
+event: start
+data: {"query_id": "uuid", "pipeline": "default-v3"}
+
+event: retrieval
+data: {"count": 50, "latency_ms": 120}
+
+event: rerank
+data: {"count": 5, "top_score": 0.94}
+
+event: token
+data: {"token": "Our", "index": 0}
+
+event: token
+data: {"token": " data", "index": 1}
+
+event: source
+data: {"title": "Data Retention Policy v3", "chunk_id": "uuid", "score": 0.94}
+
+event: done
+data: {"query_id": "uuid", "total_tokens": 156, "latency_ms": 2340}
+
+event: error
+data: {"code": "llm_timeout", "message": "LLM request timed out after 30s"}
+```
+
+### 3.3 Query History
+
+```
+GET /api/v1/queries?tenant_id=uuid&user_id=uuid&cursor=xxx&limit=20
+```
+
+```json
+// Response 200
+{
+  "items": [
+    {
+      "query_id": "uuid",
+      "query_text": "What is our data retention policy?",
+      "answer_snippet": "Our data retention policy requires...",
+      "model_used": "deepseek-r1:8b",
+      "latency_ms": 2340,
+      "created_at": "ISO8601"
+    }
+  ],
+  "next_cursor": "base64cursor"
+}
+```
+
+### 3.4 Feedback
+
+```
+POST /api/v1/query/{query_id}/feedback
+```
+
+```json
+// Request
+{
+  "feedback": "thumbs_up | thumbs_down",
+  "comment": "Response was accurate and well-sourced"
+}
+
+// Response 200
+{
+  "query_id": "uuid",
+  "feedback": "thumbs_up",
+  "message": "Feedback recorded"
+}
+```
+
+## 4. Management API (`management-api:8300`)
+
+### 4.1 Model Registry
+
+```
+GET    /api/v1/models                          # List models for tenant
+POST   /api/v1/models                          # Register model
+GET    /api/v1/models/{model_id}               # Get model details
+PUT    /api/v1/models/{model_id}               # Update model config
+DELETE /api/v1/models/{model_id}               # Deactivate model
+```
+
+```json
+// POST /api/v1/models
+{
+  "tenant_id": "uuid",
+  "model_name": "deepseek-small",
+  "model_type": "generation",
+  "provider": "ollama",
+  "model_id": "deepseek-r1:8b",
+  "config": {
+    "temperature": 0.7,
+    "max_tokens": 4096,
+    "context_window": 8192
+  },
+  "cost_per_1k": 0.0
+}
+```
+
+### 4.2 Prompt Registry
+
+```
+GET    /api/v1/prompts                         # List prompts
+POST   /api/v1/prompts                         # Create prompt
+GET    /api/v1/prompts/{prompt_id}             # Get prompt
+PUT    /api/v1/prompts/{prompt_id}             # Update (creates new version)
+GET    /api/v1/prompts/{prompt_id}/versions    # List versions
+```
+
+```json
+// POST /api/v1/prompts
+{
+  "tenant_id": "uuid",
+  "prompt_name": "default-rag-system",
+  "prompt_type": "system",
+  "template": "You are an enterprise AI assistant. Answer questions based ONLY on the provided context. If the context does not contain the answer, say 'I cannot find this information in the available documents.'\n\nContext:\n{% for chunk in chunks %}\n---\n[{{ chunk.title }}, page {{ chunk.page_number }}]\n{{ chunk.content }}\n{% endfor %}\n\nUser Question: {{ query }}",
+  "variables": ["chunks", "query"],
+  "description": "Default RAG system prompt with context injection"
+}
+```
+
+### 4.3 Pipeline Registry
+
+```
+GET    /api/v1/pipelines                       # List pipelines
+POST   /api/v1/pipelines                       # Create pipeline
+GET    /api/v1/pipelines/{pipeline_id}         # Get pipeline config
+PUT    /api/v1/pipelines/{pipeline_id}         # Update (new version)
+POST   /api/v1/pipelines/{pipeline_id}/default # Set as tenant default
+```
+
+```json
+// POST /api/v1/pipelines
+{
+  "tenant_id": "uuid",
+  "pipeline_name": "default-pipeline",
+  "description": "Standard RAG pipeline with hybrid retrieval",
+  "pipeline_config": {
+    "rewriter": {
+      "type": "default",
+      "expand_acronyms": true,
+      "max_sub_queries": 3
+    },
+    "retriever": {
+      "type": "hybrid",
+      "dense": {
+        "top_k": 50,
+        "similarity_threshold": 0.5
+      },
+      "sparse": {
+        "top_k": 50,
+        "tsquery_expansion": true
+      },
+      "fusion": {
+        "method": "reciprocal_rank_fusion",
+        "k": 60,
+        "final_k": 20
+      }
+    },
+    "reranker": {
+      "model": "ms-marco-MiniLM-L-6-v2",
+      "top_k": 5
+    },
+    "generator": {
+      "model_id": "uuid-model-deepseek",
+      "prompt_id": "uuid-prompt-default",
+      "fallback_model_id": "uuid-model-fallback",
+      "fallback_conditions": {
+        "max_latency_ms": 30000,
+        "max_retries": 2
+      }
+    },
+    "redaction": {
+      "enabled": true,
+      "presidio_endpoint": "http://presidio-analyzer:8500",
+      "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
+    }
+  }
+}
+```
+
+### 4.4 Evaluation
+
+```
+POST   /api/v1/eval/run                        # Trigger eval run
+GET    /api/v1/eval/runs                       # List past runs
+GET    /api/v1/eval/runs/{run_id}              # Get run results
+POST   /api/v1/eval/datasets                   # Upload eval dataset
+```
+
+```json
+// POST /api/v1/eval/run
+{
+  "tenant_id": "uuid",
+  "dataset_id": "uuid",
+  "pipeline_id": "uuid",
+  "description": "Baseline eval with default pipeline"
+}
+
+// Response 202
+{
+  "eval_run_id": "uuid",
+  "status": "queued",
+  "dataset_size": 50,
+  "created_at": "ISO8601"
+}
+```
+
+## 5. Error Response Format (RFC 7807)
+
+```json
+{
+  "type": "https://ragpipeline.local/errors/authentication-failed",
+  "title": "Authentication Failed",
+  "status": 401,
+  "detail": "JWT token expired at 2026-07-24T10:30:00Z",
+  "instance": "/api/v1/query",
+  "trace_id": "abc123"
+}
+```
+
+Standard error types:
+- `authentication-failed` (401)
+- `authorization-denied` (403)
+- `resource-not-found` (404)
+- `validation-error` (422)
+- `rate-limit-exceeded` (429)
+- `ingestion-failed` (500)
+- `llm-timeout` (504)
+- `service-unavailable` (503)
+
+## 6. Health & Meta
+
+```
+GET /api/v1/health
+→ 200 {"status": "healthy", "services": {"postgres": "up", "qdrant": "up", "redpanda": "up", "litellm": "up"}}
+
+GET /api/v1/health/ready
+→ 200 (all dependencies reachable) or 503
+
+GET /api/v1/info
+→ {"version": "0.1.0", "build_sha": "abc123", "build_time": "ISO8601"}
+```

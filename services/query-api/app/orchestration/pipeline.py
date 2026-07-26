@@ -1,0 +1,575 @@
+"""
+RAG Pipeline Orchestrator — Enterprise Edition.
+
+Full flow with resilience, routing, and observability:
+  rate limit → input guard → rewrite → retrieve(cb) → ACL filter → degradation check
+  → rerank(optional) → cache lookup → smart route → generate(cb) → output guard
+  → redact(cb) → cache store → structured log → respond
+
+Resilience:
+  - Rate limiter: 3-tier (user→tenant→global) token bucket
+  - Circuit breakers: litellm, qdrant, embedding, presidio
+  - Degradation manager: auto-escalate LIGHT→MODERATE→SEVERE
+
+Smart routing:
+  - Classify query complexity → route to cheap/standard/premium model
+  - Simple lookups: 1.5B model. Complex reasoning: 8B/70B model.
+"""
+
+import asyncio
+import json
+import logging
+import os
+import time
+import uuid
+from typing import Any, AsyncGenerator
+
+import httpx
+
+from ..auth.acl import ACLFilter
+from ..cache.semantic_cache import SemanticCache
+from ..guardrails.guard import GuardAction, GuardReport, InputGuard, OutputGuard
+from ..log_utils import RequestContext, get_context, log_query_summary
+from ..models.schemas import (
+    QueryRequest,
+    QueryResponse,
+    RetrievedChunk,
+    SourceDocument,
+)
+from ..orchestration.hybrid_retriever import FusionConfig, HybridRetriever
+from ..resilience.resilience import (
+    CircuitBreakerOpenError,
+    DegradationLevel,
+    RateLimiter,
+    get_resilience,
+)
+from ..routing.router import QueryRouter
+
+logger = logging.getLogger(__name__)
+
+# --- Configuration ---
+QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6334")
+LITELLM_URL = os.getenv("LITELLM_URL", "http://localhost:4000")
+LITELLM_KEY = os.getenv("LITELLM_KEY", "sk-litellm-master-key-change-me")
+PRESIDIO_ANALYZER_URL = os.getenv("PRESIDIO_ANALYZER_URL", "http://localhost:8500")
+PRESIDIO_ANONYMIZER_URL = os.getenv("PRESIDIO_ANONYMIZER_URL", "http://localhost:8501")
+EMBEDDING_SERVICE_URL = os.getenv("EMBEDDING_SERVICE_URL", "http://localhost:8400")
+EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "0"))  # 0 = auto-detect
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "deepseek-standard")
+RERANKER_ENABLED = os.getenv("RERANKER_ENABLED", "true").lower() == "true"
+
+
+class RAGPipeline:
+    """
+    Full enterprise RAG pipeline with resilience, routing, and observability.
+
+    Flow:
+      rate_limit → input_guard → rewrite → hybrid_retrieve(dense+BM25 fusion) →
+      acl_filter → degradation_check → rerank(if enabled) → cache_lookup →
+      smart_route → generate(cb) → output_guard → redact(cb) →
+      cache_store → structured_log → respond
+    """
+
+    def __init__(self):
+        self.http = httpx.AsyncClient(timeout=30.0)
+        self.acl = ACLFilter()
+        self.input_guard = InputGuard()
+        self.output_guard = OutputGuard()
+        self.cache = SemanticCache()
+        self.resilience = get_resilience()
+        self.router = QueryRouter()
+        self.hybrid_retriever = HybridRetriever()
+
+    async def check_ready(self) -> bool:
+        """Check critical dependencies are reachable."""
+        checks = []
+        services = [
+            ("Qdrant", f"{QDRANT_URL}/health"),
+            ("LiteLLM", f"{LITELLM_URL}/health"),
+            ("Embedding", f"{EMBEDDING_SERVICE_URL}/health"),
+        ]
+        for name, url in services:
+            try:
+                r = await self.http.get(url, timeout=5.0)
+                ok = r.status_code in (200, 401, 404)
+                checks.append(ok)
+            except Exception:
+                checks.append(False)
+        return all(checks)
+
+    # ================================================================
+    # Public API
+    # ================================================================
+
+    async def execute(self, req: QueryRequest) -> QueryResponse:
+        """Execute the full RAG pipeline with all resilience mechanisms."""
+        ctx = get_or_create_ctx(req)
+        start_time = time.perf_counter()
+        guard_report = GuardReport(input_result=self.input_guard.check(req.query))
+        user_id = getattr(req, "user_id", "anonymous")
+        tenant_id_str = str(req.tenant_id)
+        is_error = False
+
+        with ctx:
+            # ── Step 0a: Rate Limit Check ──
+            allowed, retry_after = self.resilience.check_rate_limit(user_id, tenant_id_str)
+            if not allowed:
+                return QueryResponse(
+                    query_id=uuid.uuid4(),
+                    answer=f"Rate limit exceeded. Retry in {retry_after:.1f}s.",
+                    sources=[],
+                    metadata={
+                        "model": "rate_limited",
+                        "retry_after_sec": round(retry_after, 1),
+                        "latency_ms": round((time.perf_counter() - start_time) * 1000, 2),
+                    },
+                )
+
+            # ── Step 0b: Degradation — reject all queries ──
+            degradation = self.resilience.evaluate_health()
+            restrictions = self.resilience.degradation.active_restrictions
+            if restrictions["all_queries_rejected"]:
+                return QueryResponse(
+                    query_id=uuid.uuid4(),
+                    answer=self.resilience.degradation.user_message() or "System unavailable.",
+                    sources=[],
+                    metadata={
+                        "model": "degraded",
+                        "degradation_level": degradation.name,
+                        "latency_ms": 0,
+                    },
+                )
+
+            # ── Step 0c: Input Guard ──
+            if guard_report.input_result.blocked:
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                log_query_summary(
+                    ctx.request_id, user_id, tenant_id_str, req.query,
+                    "BLOCKED", latency_ms, False, True, 0, "guard_blocked", degradation.name,
+                )
+                return QueryResponse(
+                    query_id=uuid.uuid4(),
+                    answer=f"Query blocked: {guard_report.input_result.reason}",
+                    sources=[],
+                    metadata={
+                        "model": "guard_blocked",
+                        "guard": guard_report.summary,
+                        "latency_ms": round(latency_ms, 2),
+                    },
+                )
+
+            # ── Step 1: Rewrite ──
+            rewritten = await self._rewrite(req.query)
+
+            # ── Step 2: Hybrid Retrieve (BM25+dense, with circuit breaker) ──
+            pipeline_params = req.params if hasattr(req, "params") and req.params else {}
+            try:
+                chunks = await self.resilience.circuit_breakers["qdrant"].acall(
+                    self._retrieve, rewritten, req.tenant_id, req.filters, pipeline_params
+                )
+            except CircuitBreakerOpenError:
+                chunks = []
+                logger.warning("Qdrant circuit breaker OPEN — returning empty retrieval")
+
+            # ── Step 3: ACL Filter ──
+            authorized = await self.acl.filter_chunks(user_id, chunks)
+            acl_denied = len(chunks) - len(authorized)
+
+            if not authorized:
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                log_query_summary(
+                    ctx.request_id, user_id, tenant_id_str, req.query,
+                    "ALL_ACL_DENIED", latency_ms, False, False, acl_denied, "acl_blocked", degradation.name,
+                )
+                return QueryResponse(
+                    query_id=uuid.uuid4(),
+                    answer="Access denied: you do not have permission to view any documents matching this query.",
+                    sources=[],
+                    metadata={
+                        "model": "acl_blocked",
+                        "retrieval_count": len(chunks),
+                        "acl_denied_count": acl_denied,
+                        "latency_ms": round(latency_ms, 2),
+                    },
+                )
+
+            # ── Step 4: Rerank (degradation-aware) ──
+            if RERANKER_ENABLED and restrictions["reranker_enabled"]:
+                ranked = await self._rerank(rewritten, authorized)
+            else:
+                ranked = sorted(authorized, key=lambda c: c.score, reverse=True)[:5]
+                if not restrictions["reranker_enabled"]:
+                    logger.info("Reranker disabled by degradation level %s", degradation.name)
+
+            # ── Step 5: Semantic Cache Lookup ──
+            cache_result = await self.cache.lookup(req.query, req.tenant_id)
+            guard_report.cache_hit = cache_result.hit
+
+            if cache_result.hit and cache_result.entry:
+                answer = cache_result.entry.answer
+                sources_raw = (
+                    json.loads(cache_result.entry.sources)
+                    if isinstance(cache_result.entry.sources, str)
+                    else cache_result.entry.sources
+                )
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                log_query_summary(
+                    ctx.request_id, user_id, tenant_id_str, req.query,
+                    answer[:200], latency_ms, True, False, acl_denied,
+                    cache_result.entry.model, degradation.name,
+                )
+                return self._build_response(uuid.uuid4(), answer, ranked, chunks, authorized, acl_denied, True, guard_report, {
+                    "cache_similarity": round(cache_result.match_similarity, 4),
+                    "latency_ms": round(latency_ms, 2),
+                })
+
+            # ── Step 5.5: Degradation — cache-only mode ──
+            if restrictions["cache_only_mode"]:
+                latency_ms = (time.perf_counter() - start_time) * 1000
+                msg = self.resilience.degradation.user_message() or "Live generation disabled. No cached response found."
+                log_query_summary(
+                    ctx.request_id, user_id, tenant_id_str, req.query,
+                    "CACHE_ONLY_MISS", latency_ms, False, False, acl_denied,
+                    "none", degradation.name,
+                )
+                return QueryResponse(
+                    query_id=uuid.uuid4(),
+                    answer=msg,
+                    sources=[],
+                    metadata={"model": "cache_only_miss", "latency_ms": round(latency_ms, 2)},
+                )
+
+            # ── Step 6: Smart Route ──
+            routing = self.router.classify(
+                req.query,
+                num_retrieved_chunks=len(authorized),
+                avg_chunk_score=sum(c.score for c in ranked[:5]) / max(len(ranked[:5]), 1),
+            )
+            ctx.model = routing.model
+
+            # ── Step 7: Generate (with circuit breaker + degradation fallback) ──
+            context = [c.content for c in ranked[:5]]
+            try:
+                answer = await self.resilience.circuit_breakers["litellm"].acall(
+                    self._generate_with_model,
+                    rewritten, context, routing.model, routing.temperature, routing.max_tokens,
+                )
+            except CircuitBreakerOpenError:
+                # Try fallback model
+                fallback_model = "ollama-chat" if routing.model != "ollama-chat" else "deepseek-small"
+                logger.warning("LiteLLM CB open — trying fallback model %s", fallback_model)
+                try:
+                    answer = await self._generate_with_model(rewritten, context, fallback_model, 0.3, 4096)
+                except Exception as e:
+                    answer = f"I apologize, but the language model service is currently unavailable. Please try again later. (Error: {e})"
+                    is_error = True
+
+            # ── Step 8: Output Guard ──
+            output_guard_result = self.output_guard.check(answer, context)
+            guard_report.output_result = output_guard_result
+
+            if output_guard_result.blocked:
+                answer = f"Response blocked by safety filter: {output_guard_result.reason}"
+            elif output_guard_result.action == GuardAction.REWRITE and output_guard_result.rewritten_text:
+                answer = output_guard_result.rewritten_text
+
+            # ── Step 9: PII Redaction (with circuit breaker) ──
+            try:
+                answer = await self.resilience.circuit_breakers["presidio"].acall(
+                    self._redact, answer
+                )
+            except CircuitBreakerOpenError:
+                logger.warning("Presidio CB open — skipping PII redaction")
+
+            # ── Step 10: Store in Semantic Cache ──
+            sources_for_cache = [
+                {
+                    "chunk_id": str(c.chunk_id),
+                    "doc_id": str(c.doc_id),
+                    "title": c.title,
+                    "content_snippet": c.content[:200],
+                    "relevance_score": c.score,
+                }
+                for c in ranked[:5]
+            ]
+            await self.cache.store(req.query, answer, sources_for_cache, routing.model, req.tenant_id)
+
+            # ── Metrics & Logging ──
+            latency_ms = (time.perf_counter() - start_time) * 1000
+            self.resilience.record_query_metrics(latency_ms, is_error)
+
+            log_query_summary(
+                ctx.request_id, user_id, tenant_id_str, req.query,
+                answer[:200], latency_ms, False,
+                guard_report.input_result.blocked or output_guard_result.blocked,
+                acl_denied, routing.model, degradation.name,
+                routing_confidence=routing.confidence,
+                routing_reason=routing.reasoning,
+                degradation_restrictions=json.dumps(restrictions),
+            )
+
+            return self._build_response(uuid.uuid4(), answer, ranked, chunks, authorized, acl_denied, False, guard_report, {
+                "model": routing.model,
+                "routing": {
+                    "complexity": routing.complexity.value,
+                    "confidence": routing.confidence,
+                    "reason": routing.reasoning,
+                },
+                "retrieval_count": len(chunks),
+                "reranked_count": len(ranked),
+                "acl_denied_count": acl_denied,
+                "cache_hit": False,
+                "guard": guard_report.summary,
+                "degradation_level": degradation.name,
+                "prompt_tokens": len("\n".join(context)) // 4,
+                "completion_tokens": len(answer) // 4,
+                "latency_ms": round(latency_ms, 2),
+            })
+
+    # ── Public helpers for streaming route ──
+
+    async def retrieve(self, req: QueryRequest) -> list[RetrievedChunk]:
+        rewritten = await self._rewrite(req.query)
+        pipeline_params = req.params if hasattr(req, "params") and req.params else {}
+        chunks = await self._retrieve(rewritten, req.tenant_id, req.filters, pipeline_params)
+        user_id = getattr(req, "user_id", "anonymous")
+        return await self.acl.filter_chunks(user_id, chunks)
+
+    async def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        return await self._rerank(query, chunks) if RERANKER_ENABLED else sorted(chunks, key=lambda c: c.score, reverse=True)[:5]
+
+    async def generate_stream(self, query: str, context_chunks: list[str]) -> AsyncGenerator[str, None]:
+        routing = self.router.classify(query)
+        prompt = self._build_prompt(query, context_chunks)
+        async for token in self._generate_stream(prompt, routing.model, routing.temperature, routing.max_tokens):
+            yield token
+
+    # ================================================================
+    # Internal Pipeline Steps
+    # ================================================================
+
+    async def _rewrite(self, query: str) -> str:
+        acronyms = {
+            "PTO": "paid time off", "GDPR": "General Data Protection Regulation",
+            "R&D": "research and development", "PII": "personally identifiable information",
+            "ROI": "return on investment", "SLA": "service level agreement",
+            "SaaS": "Software as a Service", "IPO": "initial public offering",
+            "M&A": "mergers and acquisitions", "KPI": "key performance indicator",
+        }
+        rewritten = query
+        for acronym, expansion in acronyms.items():
+            if acronym in rewritten.split() or acronym in rewritten:
+                rewritten += f" ({expansion})"
+                break
+        return rewritten
+
+    async def _retrieve(
+        self, query: str, tenant_id: uuid.UUID, filters: Any, pipeline_params: dict[str, Any] | None = None
+    ) -> list[RetrievedChunk]:
+        """Hybrid retrieval: BM25 (PG ts_rank) + Dense (Qdrant) with configurable fusion."""
+        # Compute query embedding
+        try:
+            emb_resp = await self.http.post(
+                f"{EMBEDDING_SERVICE_URL}/embed",
+                params={"text": query, "normalize": "true"},
+            )
+            emb_resp.raise_for_status()
+            query_vector = emb_resp.json()["embeddings"][0]
+        except Exception as e:
+            logger.error("Query embedding failed: %s", e)
+            query_vector = [0.0] * EMBEDDING_DIM
+
+        # Build fusion config from pipeline params or defaults
+        fusion_config = FusionConfig()
+        if pipeline_params:
+            fusion_dict = pipeline_params.get("retriever", {}).get("fusion", {})
+            fusion_config = FusionConfig.from_dict(fusion_dict)
+
+        # Extract metadata filters
+        filter_dict: dict[str, Any] = {}
+        if filters and hasattr(filters, "classification") and filters.classification:
+            filter_dict["classification"] = filters.classification
+        if filters and hasattr(filters, "source_type") and filters.source_type:
+            filter_dict["source_type"] = filters.source_type
+
+        # Hybrid retrieval (BM25 + dense in parallel)
+        chunks = await self.hybrid_retriever.retrieve(
+            query=query,
+            query_vector=query_vector,
+            tenant_id=str(tenant_id),
+            fusion=fusion_config,
+            dense_top_k=pipeline_params.get("retriever", {}).get("dense", {}).get("top_k", 50) if pipeline_params else 50,
+            sparse_top_k=pipeline_params.get("retriever", {}).get("sparse", {}).get("top_k", 50) if pipeline_params else 50,
+            filters=filter_dict if filter_dict else None,
+        )
+
+        logger.info(
+            "Hybrid retrieve: fusion=%s returned=%d chunks",
+            fusion_config.method, len(chunks),
+        )
+        return chunks
+
+    async def _rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
+        if not chunks:
+            return []
+        query_lower, query_terms = query.lower(), set(query.lower().split())
+        for c in chunks:
+            term_matches = sum(1 for t in query_terms if t in c.content.lower())
+            if term_matches > 0:
+                c.score *= (1.0 + 0.05 * term_matches)
+        ranked: list[RetrievedChunk] = []
+        remaining = sorted(chunks, key=lambda c: c.score, reverse=True)
+        while remaining and len(ranked) < 10:
+            best = remaining.pop(0)
+            ranked.append(best)
+            best_terms = set(best.content.lower().split())
+            for c in remaining:
+                chunk_terms = set(c.content.lower().split())
+                if best_terms:
+                    overlap = len(best_terms & chunk_terms) / len(best_terms)
+                    if overlap > 0.7:
+                        c.score *= 0.85
+            remaining.sort(key=lambda c: c.score, reverse=True)
+        return ranked[:5]
+
+    def _build_prompt(self, query: str, context_chunks: list[str]) -> str:
+        context_section = "\n".join(
+            f"\n--- [Source {i+1}] ---\n{chunk}" for i, chunk in enumerate(context_chunks)
+        )
+        return f"""You are an enterprise AI assistant. Answer based ONLY on the provided context.
+If the context does not contain the answer, say: "Based on the available documents, I cannot answer this question."
+Cite sources using [Source N] markers.
+
+Context:
+{context_section}
+
+Question: {query}
+
+Answer:"""
+
+    async def _generate_with_model(
+        self, query: str, context_chunks: list[str],
+        model: str, temperature: float, max_tokens: int,
+    ) -> str:
+        """Generate response using a specific model (from smart router)."""
+        prompt = self._build_prompt(query, context_chunks)
+        for attempt in range(3):
+            try:
+                resp = await self.http.post(
+                    f"{LITELLM_URL}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {LITELLM_KEY}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "temperature": temperature,
+                        "max_tokens": max_tokens,
+                    },
+                    timeout=90.0,
+                )
+                resp.raise_for_status()
+                return resp.json()["choices"][0]["message"]["content"]
+            except Exception as e:
+                if attempt < 2:
+                    logger.warning("LLM attempt %d/%d failed: %s", attempt + 1, 3, e)
+                    await asyncio.sleep(2 ** attempt)
+                else:
+                    raise
+
+        return "[Generation failed — exhausted retries]"
+
+    async def _generate_stream(
+        self, prompt: str, model: str, temperature: float, max_tokens: int,
+    ) -> AsyncGenerator[str, None]:
+        try:
+            async with self.http.stream(
+                "POST", f"{LITELLM_URL}/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {LITELLM_KEY}",
+                    "Content-Type": "application/json",
+                },
+                json={
+                    "model": model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "temperature": temperature,
+                    "max_tokens": max_tokens,
+                    "stream": True,
+                },
+                timeout=120.0,
+            ) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    if line.startswith("data: ") and line[6:] not in ("[DONE]", ""):
+                        try:
+                            chunk = json.loads(line[6:])
+                            content = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                            if content:
+                                yield content
+                        except (json.JSONDecodeError, KeyError, IndexError):
+                            continue
+        except Exception as e:
+            logger.error("LLM streaming failed: %s", e)
+            yield f"\n[Streaming error: {e}]"
+
+    async def _redact(self, text: str) -> str:
+        try:
+            analyze_resp = await self.http.post(
+                f"{PRESIDIO_ANALYZER_URL}/analyze",
+                json={"text": text, "language": "en"},
+                timeout=15.0,
+            )
+            if analyze_resp.status_code != 200:
+                return text
+            entities = analyze_resp.json()
+            if not entities:
+                return text
+            anon_resp = await self.http.post(
+                f"{PRESIDIO_ANONYMIZER_URL}/anonymize",
+                json={"text": text, "anonymizers": {}, "analyzer_results": entities},
+                timeout=15.0,
+            )
+            return anon_resp.json().get("text", text) if anon_resp.status_code == 200 else text
+        except Exception as e:
+            logger.warning("PII redaction failed: %s", e)
+            return text
+
+    def _build_response(
+        self, query_id, answer, ranked, chunks, authorized, acl_denied, cache_hit, guard_report, extra
+    ) -> QueryResponse:
+        sources = [
+            SourceDocument(
+                chunk_id=c.chunk_id, doc_id=c.doc_id, title=c.title,
+                content_snippet=c.content[:200] + ("..." if len(c.content) > 200 else ""),
+                relevance_score=c.score, page_number=c.page_number,
+            )
+            for c in ranked[:5]
+        ]
+        return QueryResponse(query_id=query_id, answer=answer, sources=sources, metadata={
+            "retrieval_count": len(chunks),
+            "reranked_count": len(ranked),
+            "acl_denied_count": acl_denied,
+            "cache_hit": cache_hit,
+            "guard": guard_report.summary,
+            **extra,
+        })
+
+    async def close(self):
+        await self.http.aclose()
+        await self.acl.close()
+        await self.cache.close()
+        await self.hybrid_retriever.close()
+
+
+def get_or_create_ctx(req: QueryRequest) -> RequestContext:
+    """Get existing request context or create one from query request."""
+    ctx = get_context()
+    if ctx is not None:
+        return ctx
+    return RequestContext(
+        request_id=str(uuid.uuid4()),
+        user_id=getattr(req, "user_id", "anonymous"),
+        tenant_id=str(req.tenant_id),
+        pipeline_id=str(req.pipeline_id) if req.pipeline_id else "",
+    )

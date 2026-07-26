@@ -1,0 +1,22 @@
+general_settings:
+  master_key: ${LITELLM_MASTER_KEY:-sk-litellm-master-key-change-me}
+
+model_list:
+  - model_name: deepseek-cheap
+    litellm_params:
+      model: deepseek/deepseek-v4-pro
+      api_key: ${DEEPSEEK_API_KEY}
+
+  - model_name: deepseek-standard
+    litellm_params:
+      model: deepseek/deepseek-v4-pro
+      api_key: ${DEEPSEEK_API_KEY}
+
+  - model_name: gpt-4o-fallback
+    litellm_params:
+      model: gpt-4o
+      api_key: ${OPENAI_API_KEY}
+
+litellm_settings:
+  drop_params: true
+  set_verbose: false

@@ -1,0 +1,112 @@
+# Production profile — swap 8GB POC → production
+# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Key changes from POC:
+#   - Ollama → vLLM or external API (LiteLLM routes to OpenAI/Anthropic)
+#   - PostgreSQL → external managed (RDS/Cloud SQL), connection via env
+#   - Qdrant → cluster mode or Qdrant Cloud
+#   - Redpanda → 3-node cluster or Confluent Cloud
+#   - Keycloak → external IdP (Okta/Azure AD)
+#   - MinIO → S3 (AWS/GCP)
+#   - TLS enabled on Traefik
+#   - Resource limits removed (orchestrator handles it)
+#   - Replicas for all stateless services
+
+x-production: &production
+  restart: always
+
+services:
+  # Override: use external LLM instead of local Ollama
+  ollama:
+    profiles: ["poc-only"]  # Disabled in production
+
+  litellm:
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
+      OPENAI_API_KEY: ${OPENAI_API_KEY}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+
+  # Override: external PostgreSQL
+  postgres:
+    profiles: ["poc-only"]  # Disabled — use external
+
+  # Override: Qdrant cluster
+  qdrant:
+    profiles: ["poc-only"]  # Disabled — use Qdrant Cloud
+
+  # Override: external MinIO → S3
+  minio:
+    profiles: ["poc-only"]  # Disabled — use AWS S3
+
+  # Override: Keycloak → external IdP
+  keycloak:
+    profiles: ["poc-only"]  # Disabled — use Okta/Azure AD
+
+  # Production-grade configs for custom services
+  query-api:
+    <<: *production
+    deploy:
+      replicas: 3
+    environment:
+      LOG_FORMAT: "json"
+      LOG_LEVEL: "INFO"
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_USER_RPS: "10"
+      RATE_LIMIT_TENANT_RPS: "100"
+      RATE_LIMIT_GLOBAL_RPS: "500"
+      CIRCUIT_BREAKER_ENABLED: "true"
+      CB_FAILURE_THRESHOLD: "5"
+      CB_TIMEOUT_SEC: "30"
+      DEGRADE_ENABLED: "true"
+      SEMANTIC_CACHE_ENABLED: "true"
+      GUARD_ENABLED: "true"
+      ACL_ENABLED: "true"
+      SMART_ROUTING_ENABLED: "true"
+      RERANKER_ENABLED: "true"
+
+  ingestion-api:
+    <<: *production
+    deploy:
+      replicas: 2
+
+  management-api:
+    <<: *production
+    deploy:
+      replicas: 2
+
+  embedding-service:
+    <<: *production
+    deploy:
+      replicas: 2
+
+  normalizer-worker:
+    <<: *production
+    deploy:
+      replicas: 3
+
+  chunker-worker:
+    <<: *production
+    deploy:
+      replicas: 3
+
+  embedding-worker:
+    <<: *production
+    deploy:
+      replicas: 3
+
+  indexer-worker:
+    <<: *production
+    deploy:
+      replicas: 2
+
+  traefik:
+    <<: *production
+    command:
+      - --api.insecure=false
+      - --providers.docker=true
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
+      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL}
+      - --certificatesresolvers.letsencrypt.acme.storage=/certs/acme.json
+    ports:
+      - "443:443"

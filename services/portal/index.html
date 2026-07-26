@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>AcmeCorp — Internal Portal</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#f0f2f5;color:#1a1a2e;min-height:100vh}
+.topbar{background:#1a1a2e;color:#fff;padding:0 32px;height:56px;display:flex;align-items:center;justify-content:space-between}
+.topbar .logo{font-size:20px;font-weight:700;letter-spacing:-0.5px}
+.topbar .logo span{color:#6c5ce7}
+.topbar .user-info{display:flex;align-items:center;gap:12px;font-size:14px}
+.topbar .avatar{width:32px;height:32px;border-radius:50%;background:#6c5ce7;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff}
+.topbar .dept{font-size:11px;color:#aaa}
+.topbar .logout-btn{background:none;border:1px solid rgba(255,255,255,.3);color:#fff;padding:5px 14px;border-radius:4px;cursor:pointer;font-size:12px}
+.topbar .logout-btn:hover{background:rgba(255,255,255,.1)}
+.hero{background:linear-gradient(135deg,#1a1a2e 0%,#16213e 50%,#0f3460 100%);color:#fff;padding:48px 32px;text-align:center}
+.hero h1{font-size:32px;margin-bottom:8px}
+.hero p{font-size:16px;opacity:0.8}
+.container{max-width:1100px;margin:-24px auto 40px;padding:0 32px}
+.section-title{font-size:14px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#666;margin:32px 0 16px;padding-left:4px}
+.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.app-card{background:#fff;border-radius:10px;padding:24px;text-decoration:none;color:#1a1a2e;box-shadow:0 1px 3px rgba(0,0,0,.08);transition:transform .15s,box-shadow .15s;display:flex;align-items:flex-start;gap:16px}
+.app-card:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,.12)}
+.app-card .icon{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;color:#fff}
+.app-card .info h3{font-size:15px;margin-bottom:4px;color:#1a1a2e}
+.app-card .info p{font-size:12px;color:#888;line-height:1.4}
+.icon-wiki{background:#2e7d32}.icon-code{background:#e65100}.icon-copilot{background:linear-gradient(135deg,#6c5ce7,#a29bfe)}.icon-data{background:#1565c0}.icon-monitor{background:#c62828}.icon-trace{background:#7b1fa2}.icon-storage{background:#00695c}.icon-messages{background:#f57f17}.icon-admin{background:#37474f}
+.copilot-glow{animation:pulse 2s infinite;border-radius:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;color:#fff;background:linear-gradient(135deg,#6c5ce7,#a29bfe)}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(108,92,231,.4)}50%{box-shadow:0 0 0 8px rgba(108,92,231,0)}}
+.loading{display:flex;align-items:center;justify-content:center;height:200px;color:#888;font-size:16px}
+footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
+</style></head>
+<body>
+
+<div class="topbar">
+  <div class="logo">Acme<span>Corp</span> — Internal Portal</div>
+  <div class="user-info" id="user-info">
+    <span id="loading-text">Loading...</span>
+  </div>
+</div>
+
+<div class="hero">
+  <h1 id="welcome-msg">Welcome to AcmeCorp</h1>
+  <p id="welcome-sub">Loading your dashboard...</p>
+</div>
+
+<div class="container" id="app-container" style="display:none">
+
+<div class="section-title">Productivity</div>
+<div class="app-grid">
+  <a href="https://localhost:3003" class="app-card" target="_blank">
+    <div class="icon icon-wiki">W</div>
+    <div class="info"><h3>Outline Wiki</h3><p>Policies, runbooks, postmortems, onboarding docs</p></div>
+  </a>
+  <a href="http://localhost:3004" class="app-card" target="_blank">
+    <div class="icon icon-code">G</div>
+    <div class="info"><h3>Gitea</h3><p>Repositories, issues, wikis, pull requests</p></div>
+  </a>
+  <a href="/copilot" class="app-card">
+    <div class="copilot-glow">AI</div>
+    <div class="info"><h3>Copilot</h3><p>AI-powered enterprise knowledge assistant</p></div>
+  </a>
+</div>
+
+<div class="section-title">Data & Infrastructure</div>
+<div class="app-grid">
+  <a href="http://localhost:9001" class="app-card" target="_blank">
+    <div class="icon icon-storage">S3</div>
+    <div class="info"><h3>MinIO Storage</h3><p>Document object storage & backups</p></div>
+  </a>
+  <a href="http://localhost:8883" class="app-card" target="_blank">
+    <div class="icon icon-data">DB</div>
+    <div class="info"><h3>Adminer</h3><p>PostgreSQL database browser</p></div>
+  </a>
+  <a href="http://localhost:8885" class="app-card" target="_blank">
+    <div class="icon icon-messages">MQ</div>
+    <div class="info"><h3>Redpanda Console</h3><p>Kafka message queue monitor</p></div>
+  </a>
+</div>
+
+<div class="section-title">Observability</div>
+<div class="app-grid">
+  <a href="http://localhost:3000" class="app-card" target="_blank">
+    <div class="icon icon-monitor">G</div>
+    <div class="info"><h3>Grafana</h3><p>Dashboards: RAG metrics, ingestion health, security</p></div>
+  </a>
+  <a href="http://localhost:16686" class="app-card" target="_blank">
+    <div class="icon icon-trace">J</div>
+    <div class="info"><h3>Jaeger</h3><p>Distributed tracing for query debugging</p></div>
+  </a>
+</div>
+
+<div class="section-title">Administration</div>
+<div class="app-grid">
+  <a href="/realms/acmecorp/account" class="app-card" target="_blank">
+    <div class="icon icon-admin">ID</div>
+    <div class="info"><h3>SSO Account</h3><p>Manage your AcmeCorp identity & profile</p></div>
+  </a>
+  <a href="http://localhost:3002/playground" class="app-card" target="_blank">
+    <div class="icon icon-admin">ACL</div>
+    <div class="info"><h3>OpenFGA Playground</h3><p>Authorization model testing</p></div>
+  </a>
+</div>
+
+</div>
+
+<footer>AcmeCorp Internal Portal &copy; 2026 — For authorized personnel only</footer>
+
+<script src="/js/keycloak.js"></script>
+<script>
+(function() {
+  var KC_URL = window.location.origin;  // https://localhost:8443
+
+  var keycloak = new Keycloak({
+    url: KC_URL,
+    realm: 'acmecorp',
+    clientId: 'portal'
+  });
+
+  function showLoggedIn() {
+    var token = keycloak.tokenParsed;
+    var name = token.name || token.preferred_username || 'Employee';
+    var email = token.email || '';
+    var groups = token.groups || [];
+    var dept = '';
+    for (var i = 0; i < groups.length; i++) {
+      var parts = groups[i].split('/');
+      if (parts.length >= 3) { dept = parts[2]; break; }
+    }
+
+    document.getElementById('user-info').innerHTML =
+      '<div style="text-align:right"><div style="font-weight:600">' + name + '</div>' +
+      (dept ? '<div class="dept">' + dept + '</div>' : '') + '</div>' +
+      '<div class="avatar">' + name.charAt(0).toUpperCase() + '</div>' +
+      '<button class="logout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + '/'})">Sign Out</button>';
+
+    document.getElementById('welcome-msg').textContent = 'Welcome back, ' + (token.given_name || name.split(' ')[0]);
+    document.getElementById('welcome-sub').textContent = email + (dept ? '  ·  ' + dept : '');
+    document.getElementById('app-container').style.display = 'block';
+  }
+
+  keycloak.init({
+    onLoad: 'login-required',
+    checkLoginIframe: false
+  }).then(function(authenticated) {
+    if (authenticated) showLoggedIn();
+  }).catch(function() {
+    document.getElementById('user-info').innerHTML =
+      '<span style="color:#ff6b6b">SSO unavailable</span>';
+    document.getElementById('welcome-sub').textContent = 'Identity service unreachable. Please try again.';
+    document.getElementById('app-container').style.display = 'block';
+  });
+})();
+</script>
+</body>
+</html>
