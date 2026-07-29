@@ -1,0 +1,4 @@
+basicConstraints = CA:FALSE
+keyUsage = critical,digitalSignature,keyEncipherment
+extendedKeyUsage = serverAuth,clientAuth
+subjectAltName = DNS:localhost,DNS:host.docker.internal,DNS:*.localhost,IP:127.0.0.1,IP:::1

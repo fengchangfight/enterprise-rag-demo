@@ -185,7 +185,7 @@ function renderLoggedIn() {
     '<div style="text-align:right"><div class="name">' + esc(u.name) + '</div>' +
     (u.department ? '<div class="dept">' + esc(u.department) + '</div>' : '') + '</div>' +
     '<div class="avatar">' + u.name.charAt(0).toUpperCase() + '</div>' +
-    '<button class="signout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + '/copilot'})">Sign Out</button>';
+    '<button class="signout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + \'/copilot\'})">Sign Out</button>';
 
   document.getElementById('chat-input').disabled = false;
   document.getElementById('chat-input').placeholder = 'Message Copilot...';
@@ -330,30 +330,56 @@ async function sendMessage() {
     });
     var reader = resp.body.getReader();
     var decoder = new TextDecoder();
-    var fullText = '', started = false;
+    var sseBuf = '';
+    var fullText = '', thinkingText = '', started = false;
     var bodyEl = thinkEl.querySelector('.body');
+    var lastRender = 0;
+
+    function reasoningHTML() {
+      if (!thinkingText) return '';
+      return '<details style="margin-bottom:8px;font-size:12px;color:#666" ' + (started ? '' : 'open') + '>' +
+        '<summary style="cursor:pointer">Thinking process (' + thinkingText.length + ' chars)</summary>' +
+        '<pre style="white-space:pre-wrap;max-height:220px;overflow:auto;background:#f6f8fa;padding:10px;border-radius:8px;font-size:12px;color:#555">' +
+        esc(thinkingText) + '</pre></details>';
+    }
+    function renderAnswer(force) {
+      var now = Date.now();
+      if (!force && now - lastRender < 80) return;  // throttle DOM re-render
+      lastRender = now;
+      bodyEl.innerHTML = reasoningHTML() + '<div class="content">' + markdown(fullText) + '</div>';
+    }
 
     while (true) {
       var result = await reader.read();
       if (result.done) break;
-      for (var _i = 0, _a = decoder.decode(result.value).split('\n'); _i < _a.length; _i++) {
-        var line = _a[_i];
+      // Buffer across chunks: decode with stream:true and only consume complete lines
+      sseBuf += decoder.decode(result.value, {stream: true});
+      var lines = sseBuf.split('\n');
+      sseBuf = lines.pop();
+      var lastEvent = '';
+      for (var _i = 0; _i < lines.length; _i++) {
+        var line = lines[_i];
+        if (line.startsWith('event: ')) { lastEvent = line.slice(7).trim(); continue; }
         if (!line.startsWith('data: ')) continue;
         try {
           var data = JSON.parse(line.slice(6));
-          if (data.token) {
+          if (lastEvent === 'thinking' || data.thinking) {
+            thinkingText += (data.token || data.thinking || '');
+            renderAnswer(false);
+          } else if (data.token) {
             if (!started) {
               document.getElementById('step-gen').querySelector('.icon').className = 'icon done';
               document.getElementById('step-gen').querySelector('.icon').textContent = '✓';
               started = true;
             }
             fullText += data.token;
-            bodyEl.innerHTML = '<div class="content">' + markdown(fullText) + '</div>';
+            renderAnswer(false);
           }
         } catch(e) {}
       }
       msgsEl.scrollTop = msgsEl.scrollHeight;
     }
+    renderAnswer(true);
   } catch(e) {
     thinkEl.querySelector('.body').innerHTML = '<div class="content"><p style="color:#f85149">Error: ' + esc(e.message) + '</p></div>';
   }

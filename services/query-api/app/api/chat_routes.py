@@ -148,9 +148,12 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
         full_response = ""
         token_idx = 0
         try:
-            async for token in _generate_stream(context):
-                full_response += token
-                yield {"event": "token", "data": json.dumps({"token": token, "index": token_idx})}
+            async for part in _generate_stream(context):
+                if "thinking" in part:
+                    yield {"event": "thinking", "data": json.dumps({"token": part["thinking"]})}
+                    continue
+                full_response += part["token"]
+                yield {"event": "token", "data": json.dumps({"token": part["token"], "index": token_idx})}
                 token_idx += 1
 
             assistant_msg = {
@@ -245,8 +248,16 @@ async def _generate_stream(prompt: str) -> AsyncGenerator[str, None]:
                 if line.startswith("data: ") and line[6:] not in ("[DONE]", ""):
                     try:
                         chunk = json.loads(line[6:])
-                        content = chunk.get("choices", [{}])[0].get("delta", {}).get("content", "")
+                        delta = chunk.get("choices", [{}])[0].get("delta", {})
+                        # Reasoning models (e.g. deepseek-v4-pro) stream the chain of
+                        # thought as reasoning_content before the actual answer.
+                        # Forward both so the UI can show live progress instead of
+                        # a long silent wait followed by the whole answer at once.
+                        reasoning = delta.get("reasoning_content") or ""
+                        content = delta.get("content") or ""
+                        if reasoning:
+                            yield {"thinking": reasoning}
                         if content:
-                            yield content
+                            yield {"token": content}
                     except (json.JSONDecodeError, KeyError, IndexError):
                         continue

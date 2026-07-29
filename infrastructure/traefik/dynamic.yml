@@ -11,13 +11,11 @@ http:
     chat-api:
       rule: "PathPrefix(`/api/v1/chat`)"
       service: query-api
-      entryPoints: ["websecure"]
-      tls: {}
+      entryPoints: ["web"]
     chat-ui:
       rule: "PathPrefix(`/copilot`)"
       service: chat-ui
-      entryPoints: ["websecure"]
-      tls: {}
+      entryPoints: ["web"]
       middlewares: ["copilot-strip"]
     management-api:
       rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`)"
@@ -30,14 +28,12 @@ http:
     keycloak:
       rule: "PathPrefix(`/realms/`) || PathPrefix(`/resources/`) || PathPrefix(`/js/`)"
       service: keycloak
-      entryPoints: ["websecure"]
-      tls: {}
+      entryPoints: ["web"]
       middlewares: ["keycloak-headers"]
     portal:
       rule: "PathPrefix(`/`)"
       service: portal
-      entryPoints: ["websecure"]
-      tls: {}
+      entryPoints: ["web"]
 
   services:
     ingestion-api:
@@ -76,17 +72,7 @@ http:
     keycloak-headers:
       headers:
         customRequestHeaders:
-          X-Forwarded-Proto: "https"
-          X-Forwarded-Host: "localhost:8443"
-          X-Forwarded-Port: "8443"
-          Host: "localhost:8443"
-
-tls:
-  certificates:
-    - certFile: /etc/traefik/certs/localhost.crt
-      keyFile: /etc/traefik/certs/localhost.key
-  stores:
-    default:
-      defaultCertificate:
-        certFile: /etc/traefik/certs/localhost.crt
-        keyFile: /etc/traefik/certs/localhost.key
+          X-Forwarded-Proto: "http"
+          X-Forwarded-Host: "localhost:6013"
+          X-Forwarded-Port: "6013"
+          Host: "localhost:6013"

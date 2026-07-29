@@ -47,13 +47,17 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
 
 <div class="section-title">Productivity</div>
 <div class="app-grid">
-  <a href="https://localhost:3003" class="app-card" target="_blank">
+  <a href="http://localhost:6030" class="app-card" target="_blank">
     <div class="icon icon-wiki">W</div>
     <div class="info"><h3>Outline Wiki</h3><p>Policies, runbooks, postmortems, onboarding docs</p></div>
   </a>
-  <a href="http://localhost:3004" class="app-card" target="_blank">
+  <a href="http://localhost:6031" class="app-card" target="_blank">
     <div class="icon icon-code">G</div>
     <div class="info"><h3>Gitea</h3><p>Repositories, issues, wikis, pull requests</p></div>
+  </a>
+  <a href="http://localhost:6032" class="app-card" target="_blank">
+    <div class="icon icon-data">N</div>
+    <div class="info"><h3>Nextcloud</h3><p>File sync, sharing &amp; team documents</p></div>
   </a>
   <a href="/copilot" class="app-card">
     <div class="copilot-glow">AI</div>
@@ -63,15 +67,15 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
 
 <div class="section-title">Data & Infrastructure</div>
 <div class="app-grid">
-  <a href="http://localhost:9001" class="app-card" target="_blank">
+  <a href="http://localhost:6005" class="app-card" target="_blank">
     <div class="icon icon-storage">S3</div>
     <div class="info"><h3>MinIO Storage</h3><p>Document object storage & backups</p></div>
   </a>
-  <a href="http://localhost:8883" class="app-card" target="_blank">
+  <a href="http://localhost:6024" class="app-card" target="_blank">
     <div class="icon icon-data">DB</div>
     <div class="info"><h3>Adminer</h3><p>PostgreSQL database browser</p></div>
   </a>
-  <a href="http://localhost:8885" class="app-card" target="_blank">
+  <a href="http://localhost:6009" class="app-card" target="_blank">
     <div class="icon icon-messages">MQ</div>
     <div class="info"><h3>Redpanda Console</h3><p>Kafka message queue monitor</p></div>
   </a>
@@ -79,11 +83,11 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
 
 <div class="section-title">Observability</div>
 <div class="app-grid">
-  <a href="http://localhost:3000" class="app-card" target="_blank">
+  <a href="http://localhost:6020" class="app-card" target="_blank">
     <div class="icon icon-monitor">G</div>
     <div class="info"><h3>Grafana</h3><p>Dashboards: RAG metrics, ingestion health, security</p></div>
   </a>
-  <a href="http://localhost:16686" class="app-card" target="_blank">
+  <a href="http://localhost:6021" class="app-card" target="_blank">
     <div class="icon icon-trace">J</div>
     <div class="info"><h3>Jaeger</h3><p>Distributed tracing for query debugging</p></div>
   </a>
@@ -95,7 +99,7 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
     <div class="icon icon-admin">ID</div>
     <div class="info"><h3>SSO Account</h3><p>Manage your AcmeCorp identity & profile</p></div>
   </a>
-  <a href="http://localhost:3002/playground" class="app-card" target="_blank">
+  <a href="http://localhost:6012/playground" class="app-card" target="_blank">
     <div class="icon icon-admin">ACL</div>
     <div class="info"><h3>OpenFGA Playground</h3><p>Authorization model testing</p></div>
   </a>
@@ -108,7 +112,7 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
 <script src="/js/keycloak.js"></script>
 <script>
 (function() {
-  var KC_URL = window.location.origin;  // https://localhost:8443
+  var KC_URL = window.location.origin;  // http://localhost:6013
 
   var keycloak = new Keycloak({
     url: KC_URL,
@@ -131,7 +135,7 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
       '<div style="text-align:right"><div style="font-weight:600">' + name + '</div>' +
       (dept ? '<div class="dept">' + dept + '</div>' : '') + '</div>' +
       '<div class="avatar">' + name.charAt(0).toUpperCase() + '</div>' +
-      '<button class="logout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + '/'})">Sign Out</button>';
+      '<button class="logout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + \'/\'})">Sign Out</button>';
 
     document.getElementById('welcome-msg').textContent = 'Welcome back, ' + (token.given_name || name.split(' ')[0]);
     document.getElementById('welcome-sub').textContent = email + (dept ? '  ·  ' + dept : '');
