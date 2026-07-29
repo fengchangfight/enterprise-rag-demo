@@ -186,8 +186,8 @@ services:
       KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak
       KC_DB_USERNAME: ${POSTGRES_USER:-ragadmin}
       KC_DB_PASSWORD: ${POSTGRES_PASSWORD:-changeme_rag_2024}
-      # Keep JVM heap well under the 336M cgroup limit.
-      JAVA_OPTS_APPEND: "-Xms64m -Xmx192m -XX:MaxMetaspaceSize=96m"
+      # Keep JVM heap well under the 512M cgroup limit.
+      JAVA_OPTS_APPEND: "-Xms128m -Xmx256m -XX:MaxMetaspaceSize=192m"
       # Dynamic hostname: issuer is derived from the request Host/X-Forwarded-*.
       #  - http://localhost:6010 / http://host.docker.internal:6010 (direct, used by
       #    outline/nextcloud/gitea over plain HTTP)
@@ -204,7 +204,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 336M
+          memory: 512M
     logging: *logging
 
   redis:
