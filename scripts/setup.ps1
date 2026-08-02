@@ -45,7 +45,7 @@ Write-Host "  Directories ready"
 # 4. Pull base images
 Write-Host "[4/6] Pulling Docker images..." -ForegroundColor Yellow
 Push-Location $RootDir
-docker compose -f infrastructure/docker-compose.yml pull --ignore-buildable postgres redpanda qdrant minio keycloak openfga litellm ollama traefik prometheus grafana jaeger presidio-analyzer presidio-anonymizer
+docker compose -f infrastructure/docker-compose.yml pull --ignore-buildable postgres redpanda qdrant minio keycloak litellm ollama traefik prometheus grafana jaeger presidio-analyzer presidio-anonymizer
 Pop-Location
 Write-Host "  Base images pulled"
 

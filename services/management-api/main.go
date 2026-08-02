@@ -10,11 +10,29 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ragpipeline/management-api/internal/auth"
 	"github.com/ragpipeline/management-api/internal/handlers"
+	"github.com/ragpipeline/management-api/internal/store"
 )
 
 func main() {
 	port := getEnv("PORT", "8300")
+	postgresURL := getEnv("POSTGRES_URL", "postgres://postgres:postgres@localhost:5432/ragpipeline?sslmode=disable")
+
+	st, err := store.New(context.Background(), postgresURL)
+	if err != nil {
+		log.Fatalf("Failed to connect to postgres: %v", err)
+	}
+	defer st.Close()
+	log.Println("Connected to postgres")
+
+	h := handlers.New(st)
+
+	// Keycloak JWT auth + tenant enforcement for /api/v1
+	authMw, err := auth.New(st.Pool, os.Getenv("KEYCLOAK_URL"), getEnv("AUTH_ENABLED", "true") == "true")
+	if err != nil {
+		log.Fatalf("auth init: %v", err)
+	}
 
 	gin.SetMode(getEnv("GIN_MODE", "release"))
 	router := gin.New()
@@ -24,28 +42,34 @@ func main() {
 		c.JSON(http.StatusOK, gin.H{"status": "healthy", "service": "management-api"})
 	})
 
-	v1 := router.Group("/api/v1")
+	v1 := router.Group("/api/v1", authMw.Handler())
 	{
 		// Models
-		v1.GET("/models", handlers.ListModels)
-		v1.POST("/models", handlers.CreateModel)
-		v1.GET("/models/:id", handlers.GetModel)
-		v1.PUT("/models/:id", handlers.UpdateModel)
-		v1.DELETE("/models/:id", handlers.DeactivateModel)
+		v1.GET("/models", h.ListModels)
+		v1.POST("/models", h.CreateModel)
+		v1.GET("/models/:id", h.GetModel)
+		v1.PUT("/models/:id", h.UpdateModel)
+		v1.DELETE("/models/:id", h.DeactivateModel)
 
 		// Prompts
-		v1.GET("/prompts", handlers.ListPrompts)
+		v1.GET("/prompts", h.ListPrompts)
 		v1.POST("/prompts", handlers.CreatePrompt)
 		v1.GET("/prompts/:id", handlers.GetPrompt)
 		v1.PUT("/prompts/:id", handlers.UpdatePrompt)
 		v1.GET("/prompts/:id/versions", handlers.ListPromptVersions)
 
 		// Pipelines
-		v1.GET("/pipelines", handlers.ListPipelines)
-		v1.POST("/pipelines", handlers.CreatePipeline)
-		v1.GET("/pipelines/:id", handlers.GetPipeline)
-		v1.PUT("/pipelines/:id", handlers.UpdatePipeline)
-		v1.POST("/pipelines/:id/default", handlers.SetDefaultPipeline)
+		v1.GET("/pipelines", h.ListPipelines)
+		v1.POST("/pipelines", h.CreatePipeline)
+		v1.GET("/pipelines/:id", h.GetPipeline)
+		v1.PUT("/pipelines/:id", h.UpdatePipeline)
+		v1.POST("/pipelines/:id/default", h.SetDefaultPipeline)
+
+		// Module catalog + source-type pipeline bindings
+		v1.GET("/modules/catalog", h.GetModuleCatalog)
+		v1.GET("/pipeline-bindings", h.ListBindings)
+		v1.PUT("/pipeline-bindings", h.UpsertBinding)
+		v1.DELETE("/pipeline-bindings", h.DeleteBinding)
 
 		// Evaluation
 		v1.POST("/eval/run", handlers.TriggerEval)

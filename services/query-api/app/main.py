@@ -7,7 +7,7 @@ Full resilience stack:
   - Degradation manager (auto-escalate)
   - Smart query router (cheap/standard/premium model selection)
   - Semantic cache (Qdrant-backed)
-  - ACL enforcement (OpenFGA)
+  - ACL enforcement (local acl_tags filtering)
   - Guardrails (input + output)
   - Structured logging with correlation IDs
   - Admin emergency endpoints
@@ -54,11 +54,19 @@ LITELLM_URL = os.getenv("LITELLM_URL", "http://localhost:4000")
 @app.middleware("http")
 async def correlation_middleware(request: Request, call_next):
     """Inject correlation context into every request."""
+    # POC: group membership arrives via the X-User-Groups header
+    # (comma-separated); production should derive it from Keycloak JWT claims.
+    user_groups = [
+        g.strip()
+        for g in request.headers.get("X-User-Groups", "").split(",")
+        if g.strip()
+    ]
     ctx = RequestContext(
         request_id=request.headers.get("X-Request-Id", str(uuid.uuid4())),
         trace_id=request.headers.get("X-Trace-Id", str(uuid.uuid4())),
         user_id=request.headers.get("X-User-Id", "anonymous"),
         tenant_id=request.headers.get("X-Tenant-Id", "unknown"),
+        user_groups=user_groups,
         ip_address=request.client.host if request.client else "",
         user_agent=request.headers.get("User-Agent", ""),
     )

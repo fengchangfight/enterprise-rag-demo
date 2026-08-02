@@ -10,7 +10,6 @@ import uuid
 from datetime import datetime, timezone
 
 import asyncpg
-import httpx
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 from qdrant_client import QdrantClient, models
 from qdrant_client.http.exceptions import UnexpectedResponse
@@ -20,7 +19,6 @@ logger = logging.getLogger("indexer-worker")
 
 REDPANDA_BROKERS = os.getenv("REDPANDA_BROKERS", "localhost:19092")
 QDRANT_URL = os.getenv("QDRANT_URL", "http://localhost:6334")
-OPENFGA_URL = os.getenv("OPENFGA_URL", "http://openfga:8080")
 POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://ragadmin:changeme_rag_2024@localhost:5432/ragpipeline")
 INPUT_TOPIC = "embeddings.events"
 OUTPUT_TOPIC = "indexing.events"
@@ -31,17 +29,30 @@ def collection_name(tenant_id: str) -> str:
     return f"rag_{tenant_id.replace('-', '_')}"
 
 
-async def ensure_collection(qdrant: QdrantClient, tenant_id: str):
-    """Create Qdrant collection for tenant if it doesn't exist."""
+async def ensure_collection(qdrant: QdrantClient, tenant_id: str, vector_size: int) -> tuple[bool, int | None]:
+    """Create Qdrant collection for tenant if it doesn't exist.
+
+    Returns (ok, existing_size). ok is False when the collection already
+    exists with a different vector dimension (caller must not index;
+    the collection is never auto-deleted).
+    """
     coll_name = collection_name(tenant_id)
     try:
-        qdrant.get_collection(coll_name)
+        info = qdrant.get_collection(coll_name)
+        existing_size = info.config.params.vectors.size
+        if existing_size != vector_size:
+            logger.error(
+                "Collection %s has dimension %d but event vectors have %d — refusing to index",
+                coll_name, existing_size, vector_size,
+            )
+            return False, existing_size
         logger.debug("Collection %s exists", coll_name)
+        return True, existing_size
     except (UnexpectedResponse, Exception):
         qdrant.create_collection(
             collection_name=coll_name,
             vectors_config=models.VectorParams(
-                size=384,
+                size=vector_size,
                 distance=models.Distance.COSINE,
             ),
         )
@@ -61,61 +72,37 @@ async def ensure_collection(qdrant: QdrantClient, tenant_id: str):
             field_name="source_type",
             field_schema=models.PayloadSchemaType.KEYWORD,
         )
-        logger.info("Created collection %s", coll_name)
+        logger.info("Created collection %s (dim=%d)", coll_name, vector_size)
+        return True, None
 
 
-async def write_acl_tuples(doc_id: str, tenant_id: str, chunks: list[dict]):
-    """Write ACL relationships to OpenFGA for newly indexed document."""
+async def update_job_progress(pg, ingestion_job_id: str | None, processed_delta: int = 0, failed_delta: int = 0):
+    """Increment ingestion job counters; mark completed when all docs are accounted for."""
+    if not ingestion_job_id:
+        return
     try:
-        async with httpx.AsyncClient(timeout=10.0) as http:
-            # Get store ID
-            stores_resp = await http.get(f"{OPENFGA_URL}/stores")
-            if stores_resp.status_code != 200:
-                logger.warning("OpenFGA stores list failed")
-                return
-            stores = stores_resp.json().get("stores", [])
-            if not stores:
-                logger.debug("No OpenFGA stores available")
-                return
-            store_id = stores[0]["id"]
-
-            # Build tuples: document belongs to tenant, owner can read
-            tuples = [
-                {
-                    "user": f"tenant:{tenant_id}",
-                    "relation": "tenant",
-                    "object": f"document:{doc_id}",
-                }
-            ]
-
-            # Add owner tuple from chunk metadata (first chunk's ACL info)
-            if chunks:
-                meta = chunks[0].get("metadata", {})
-                acl_tags = meta.get("acl_tags", [])
-                for tag in acl_tags:
-                    if ":" in tag:
-                        obj_type, obj_id = tag.split(":", 1)
-                        tuples.append({
-                            "user": f"user:{obj_id}",
-                            "relation": "viewer_dept",
-                            "object": f"document:{doc_id}",
-                        })
-                        break  # one viewer_dept tuple per doc
-
-            # Write to OpenFGA
-            body = {"writes": {"tuple_keys": tuples}}
-            write_resp = await http.post(
-                f"{OPENFGA_URL}/stores/{store_id}/write",
-                json=body,
-                headers={"Content-Type": "application/json"},
+        job_uuid = uuid.UUID(str(ingestion_job_id))
+    except (ValueError, AttributeError):
+        return
+    try:
+        async with pg.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE ingestion_jobs
+                SET processed_docs = processed_docs + $2,
+                    failed_docs = failed_docs + $3,
+                    status = CASE
+                        WHEN processed_docs + $2 + failed_docs + $3 >= total_docs AND total_docs > 0
+                        THEN 'completed' ELSE status END,
+                    completed_at = CASE
+                        WHEN processed_docs + $2 + failed_docs + $3 >= total_docs AND total_docs > 0
+                        THEN NOW() ELSE completed_at END
+                WHERE id = $1
+                """,
+                job_uuid, processed_delta, failed_delta,
             )
-            if write_resp.status_code == 200:
-                logger.info("OpenFGA: wrote %d ACL tuples for doc_id=%s", len(tuples), doc_id)
-            else:
-                logger.warning("OpenFGA write failed: %s", write_resp.text[:200])
-
     except Exception as e:
-        logger.warning("OpenFGA ACL write failed (non-critical): %s", e)
+        logger.warning("Failed to update job progress for job_id=%s: %s", ingestion_job_id, e)
 
 
 async def main():
@@ -151,6 +138,7 @@ async def main():
             doc_id = event.get("doc_id", str(uuid.uuid4()))
             tenant_id = event.get("tenant_id", str(uuid.uuid4()))
             ingestion_job_id = event.get("ingestion_job_id")
+            is_final = event.get("final", True)
             source_type = "unknown"
 
             if not chunks:
@@ -158,8 +146,30 @@ async def main():
 
             logger.info("Indexing doc_id=%s chunks=%d tenant=%s", doc_id, len(chunks), tenant_id)
 
+            # Infer vector dimension from the first non-zero embedding in the event
+            vector_size = 0
+            for chunk in chunks:
+                emb = chunk.get("embedding")
+                if emb and not all(v == 0.0 for v in emb):
+                    vector_size = len(emb)
+                    break
+
             coll_name = collection_name(tenant_id)
-            await ensure_collection(qdrant, tenant_id)
+            if vector_size > 0:
+                dims_ok, existing_size = await ensure_collection(qdrant, tenant_id, vector_size)
+                if not dims_ok:
+                    # Dimension mismatch: mark doc failed, do not touch the collection
+                    error_message = (
+                        f"Qdrant collection {coll_name} has dimension {existing_size}, "
+                        f"event vectors have {vector_size} — delete the collection manually to re-index"
+                    )
+                    async with pg.acquire() as conn:
+                        await conn.execute(
+                            "UPDATE documents SET pipeline_status = 'failed', error_message = $2, updated_at = NOW() WHERE id = $1",
+                            uuid.UUID(doc_id), error_message,
+                        )
+                    await update_job_progress(pg, ingestion_job_id, failed_delta=1)
+                    continue
 
             # Upsert to Qdrant
             points = []
@@ -192,6 +202,25 @@ async def main():
                 )
 
             if points:
+                # Idempotent re-crawl: chunk_ids are regenerated per crawl,
+                # so drop this doc's existing points before upserting.
+                # Only the first slice of a doc deletes, or later slices would
+                # wipe the points written by earlier ones.
+                if event.get("first", True):
+                    qdrant.delete(
+                        collection_name=coll_name,
+                        points_selector=models.FilterSelector(
+                            filter=models.Filter(
+                                must=[
+                                    models.FieldCondition(
+                                        key="doc_id",
+                                        match=models.MatchValue(value=doc_id),
+                                    )
+                                ]
+                            )
+                        ),
+                        wait=True,
+                    )
                 qdrant.upsert(collection_name=coll_name, points=points, wait=True)
 
             # Insert into PostgreSQL
@@ -224,17 +253,19 @@ async def main():
                         json.dumps(meta),
                     )
 
-                # Update document status
-                await conn.execute(
-                    """
-                    UPDATE documents SET pipeline_status = 'indexed', updated_at = NOW()
-                    WHERE id = $1
-                    """,
-                    uuid.UUID(doc_id),
-                )
+                # Update document status (only once all slices of this doc are indexed)
+                if is_final:
+                    await conn.execute(
+                        """
+                        UPDATE documents SET pipeline_status = 'indexed', updated_at = NOW()
+                        WHERE id = $1
+                        """,
+                        uuid.UUID(doc_id),
+                    )
 
-            # Write ACL tuples to OpenFGA
-            await write_acl_tuples(doc_id, tenant_id, chunks)
+            # Update ingestion job progress once per doc (on the final slice)
+            if is_final:
+                await update_job_progress(pg, ingestion_job_id, processed_delta=1)
 
             # Publish confirmation
             indexed_event = {

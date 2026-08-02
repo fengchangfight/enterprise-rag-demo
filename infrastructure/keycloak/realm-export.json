@@ -292,7 +292,23 @@
       "redirectUris": ["http://localhost:6013/*", "http://localhost:6013/"],
       "webOrigins": ["http://localhost:6013", "+"],
       "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
-      "optionalClientScopes": ["address", "phone", "offline_access"]
+      "optionalClientScopes": ["address", "phone", "offline_access"],
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
     },
     {
       "clientId": "portal",
@@ -306,7 +322,23 @@
       "redirectUris": ["http://localhost:6013/*"],
       "webOrigins": ["http://localhost:6013"],
       "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
-      "optionalClientScopes": ["address", "phone", "offline_access"]
+      "optionalClientScopes": ["address", "phone", "offline_access"],
+      "protocolMappers": [
+        {
+          "name": "tenant_id",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant_id",
+            "claim.name": "tenant_id",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
     },
     {
       "clientId": "nextcloud",
@@ -358,7 +390,7 @@
     }
   ],
   "users": [
-    { "username": "alice.chen", "email": "alice.chen@acmecorp.com", "firstName": "Alice", "lastName": "Chen", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10000"] } },
+    { "username": "alice.chen", "email": "alice.chen@acmecorp.com", "firstName": "Alice", "lastName": "Chen", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/admin"], "realmRoles": ["rag-admin"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10000"] } },
     { "username": "bob.martinez", "email": "bob.martinez@acmecorp.com", "firstName": "Bob", "lastName": "Martinez", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/editor"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10001"] } },
     { "username": "raj.patel", "email": "raj.patel@acmecorp.com", "firstName": "Raj", "lastName": "Patel", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Product Engineering/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10002"] } },
     { "username": "ming.zhao", "email": "ming.zhao@acmecorp.com", "firstName": "Ming", "lastName": "Zhao", "enabled": true, "credentials": [{ "type": "password", "value": "changeme123", "temporary": false }], "groups": ["/acmecorp/Engineering/Platform Engineering/viewer"], "attributes": { "tenant_id": ["tenant-acmecorp"], "department": ["Engineering"], "employee_id": ["EMP-10003"] } },

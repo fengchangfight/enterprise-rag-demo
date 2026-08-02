@@ -18,7 +18,14 @@ INSERT INTO model_registry (tenant_id, model_name, model_type, provider, model_i
     ('00000000-0000-0000-0000-000000000001', 'embedding-minilm', 'embedding', 'sentence-transformers', 'all-MiniLM-L6-v2',
      '{"dimensions": 384, "normalize": true}', 0.0),
     ('00000000-0000-0000-0000-000000000001', 'reranker-marco', 'reranker', 'sentence-transformers', 'cross-encoder/ms-marco-MiniLM-L-6-v2',
-     '{"top_k": 5}', 0.0)
+     '{"top_k": 5}', 0.0),
+    -- Modules referenced by seeded pipelines (kept in sync so pipeline validation passes)
+    ('00000000-0000-0000-0000-000000000001', 'zhipu-embedding-2', 'embedding', 'zhipuai', 'embedding-2',
+     '{"dimensions": 1024, "normalize": true}', 0.0),
+    ('00000000-0000-0000-0000-000000000001', 'cross-encoder/ms-marco-MiniLM-L-6-v2', 'reranker', 'sentence-transformers', 'cross-encoder/ms-marco-MiniLM-L-6-v2',
+     '{"top_k": 5}', 0.0),
+    ('00000000-0000-0000-0000-000000000001', 'gpt-4o-fallback', 'generation', 'openai', 'gpt-4o',
+     '{"temperature": 0.3, "max_tokens": 4096, "via": "litellm"}', 0.01)
 ON CONFLICT (tenant_id, model_name) DO NOTHING;
 
 -- Register default prompt
@@ -61,6 +68,15 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        "redaction": {
          "enabled": true,
          "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
+       },
+       "ingestion": {
+         "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
+         "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
+         "redaction": {
+           "enabled": true,
+           "classifications": ["public", "internal"],
+           "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]
+         }
        }
      }', 1, true)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
@@ -78,7 +94,13 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        },
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
-       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]}
+       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
+       "ingestion": {
+         "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
+         "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
+         "redaction": {"enabled": true, "classifications": ["public", "internal"],
+           "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]}
+       }
      }', 1, false)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
@@ -95,21 +117,24 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        },
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
-       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]}
+       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
+       "ingestion": {
+         "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
+         "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
+         "redaction": {"enabled": true, "classifications": ["public", "internal"],
+           "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]}
+       }
      }', 1, false)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
--- Register sample data source (MinIO)
+-- Register Nextcloud group-folders source (crawled via WebDAV; folder boundary = ACL tag)
 INSERT INTO data_sources (tenant_id, source_type, name, config, schedule, status) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'minio', 'Corporate Documents (MinIO)',
+    ('00000000-0000-0000-0000-000000000001', 'nextcloud', 'Nextcloud Group Folders (Engineering/Legal)',
      '{
-       "endpoint": "minio:9000",
-       "bucket": "corporate-docs",
-       "prefix": "",
-       "access_key": "minioadmin",
-       "secret_key": "changeme_minio_2024",
-       "file_extensions": [".pdf", ".docx", ".txt", ".md"],
-       "recursive": true
+       "base_url": "http://nextcloud:80",
+       "username": "admin",
+       "password": "changeme123",
+       "folders": {"Engineering": "engineering", "Legal": "legal"}
      }',
-     '0 2 * * *', 'active')
+     NULL, 'active')
 ON CONFLICT DO NOTHING;

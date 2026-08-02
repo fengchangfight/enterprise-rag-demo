@@ -303,6 +303,12 @@ class HybridRetriever:
 
                 for row in rows:
                     meta = row["metadata"] or {}
+                    if isinstance(meta, str):
+                        import json
+                        try:
+                            meta = json.loads(meta)
+                        except (json.JSONDecodeError, TypeError):
+                            meta = {}
                     acl_tags = row["acl_tags"] or []
                     if isinstance(acl_tags, str):
                         import json

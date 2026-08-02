@@ -165,7 +165,7 @@ class QueryRouter:
         total_weight = sum(abs(weight) for _, _, weight in signals)
         normalized = total_score / total_weight if total_weight > 0 else 0
 
-        signal_desc = ", ".join(f"{s}({d:+d}×{w:.1f})" for s, d, w in signals)
+        signal_desc = ", ".join(f"{s}({d:+g}×{w:.1f})" for s, d, w in signals)
 
         # ── Decision ──
         if normalized <= -0.3:

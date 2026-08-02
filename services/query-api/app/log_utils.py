@@ -43,6 +43,9 @@ class RequestContext:
     span_id: str = ""
     user_id: str = "anonymous"
     tenant_id: str = "unknown"
+    # POC: populated from the X-User-Groups header; production should source
+    # group membership from Keycloak JWT claims.
+    user_groups: list[str] = field(default_factory=list)
     pipeline_id: str = ""
     model: str = ""
     ip_address: str = ""

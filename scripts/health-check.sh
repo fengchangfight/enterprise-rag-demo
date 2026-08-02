@@ -11,7 +11,6 @@ SERVICES=(
     "rag-qdrant:curl -sf http://localhost:6333/health"
     "rag-minio:curl -sf http://localhost:9000/minio/health/live"
     "rag-keycloak:curl -sf http://localhost:8080/health/ready"
-    "rag-openfga:curl -sf http://localhost:8080/healthz"
     "rag-ollama:curl -sf http://localhost:11434/api/tags"
     "rag-litellm:curl -sf http://localhost:4000/health"
     "rag-presidio-analyzer:curl -sf http://localhost:3000/health"

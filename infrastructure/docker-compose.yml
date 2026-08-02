@@ -2,8 +2,8 @@
 # MEMORY BUDGET — total hard cap for all long-running containers:
 #   5056 MiB (<= 5 GiB target, 64 MiB slack).
 # Every service below has deploy.resources.limits.memory set.
-# The `setup` profile containers (user-generator, acl-seeder,
-# 64M each) are one-shot jobs run manually and are NOT counted
+# The `setup` profile containers (user-generator, 64M) are
+# one-shot jobs run manually and are NOT counted
 # in the steady-state budget.
 # Internal heap/cache sizes (postgres shared_buffers, keycloak
 # -Xmx, redpanda --memory, outline --max-old-space-size,
@@ -227,35 +227,6 @@ services:
           memory: 144M
     logging: *logging
 
-  openfga:
-    <<: *common
-    image: openfga/openfga:v1.5.4
-    container_name: rag-openfga
-    command: run
-    environment:
-      OPENFGA_DATASTORE_ENGINE: postgres
-      OPENFGA_DATASTORE_URI: postgres://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/openfga?sslmode=disable
-      OPENFGA_AUTHN_METHOD: "none"
-      OPENFGA_LOG_LEVEL: info
-      OPENFGA_PLAYGROUND_ENABLED: "true"
-    ports:
-      - "6011:8080"
-      - "6012:3000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "grpc_health_probe", "-addr=openfga:8081"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 128M
-    logging: *logging
-
   # ============================================================
   # ML & GATEWAY LAYER
   # ============================================================
@@ -424,7 +395,8 @@ services:
     environment:
       POSTGRES_URL: postgres://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}?sslmode=disable
       REDPANDA_BROKERS: redpanda:9092
-      KEYCLOAK_URL: http://keycloak:8080/realms/ragpipeline
+      KEYCLOAK_URL: http://keycloak:8080/realms/acmecorp
+      AUTH_ENABLED: "true"
       JAEGER_ENDPOINT: http://jaeger:4317
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
@@ -460,11 +432,13 @@ services:
       REDPANDA_BROKERS: redpanda:9092
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY}
       KEYCLOAK_URL: http://keycloak:8080/realms/ragpipeline
-      OPENFGA_URL: http://openfga:8080
       PRESIDIO_ANALYZER_URL: http://presidio-analyzer:3000
       PRESIDIO_ANONYMIZER_URL: http://presidio-anonymizer:3000
       JAEGER_ENDPOINT: http://jaeger:4317
-      EMBEDDING_DIM: ${EMBEDDING_DIM:-384}
+      EMBEDDING_SERVICE_URL: http://embedding-service:8400
+      LITELLM_URL: http://litellm:4000
+      LITELLM_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-master-key-change-me}
+      EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.query.rule=PathPrefix(`/api/v1/query`)"
@@ -489,11 +463,12 @@ services:
     container_name: rag-management-api
     environment:
       POSTGRES_URL: postgres://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}?sslmode=disable
-      KEYCLOAK_URL: http://keycloak:8080/realms/ragpipeline
+      KEYCLOAK_URL: http://keycloak:8080/realms/acmecorp
+      AUTH_ENABLED: "true"
       JAEGER_ENDPOINT: http://jaeger:4317
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.management.rule=PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`)"
+      - "traefik.http.routers.management.rule=PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`)"
       - "traefik.http.routers.management.entrypoints=web"
       - "traefik.http.services.management.loadbalancer.server.port=8300"
     depends_on:
@@ -544,6 +519,9 @@ services:
       REDPANDA_BROKERS: redpanda:9092
       POSTGRES_URL: postgresql://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}
       JAEGER_ENDPOINT: http://jaeger:4317
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio_2024}
     depends_on:
       redpanda:
         condition: service_healthy
@@ -552,7 +530,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 80M
+          memory: 256M
     logging: *logging
 
   chunker-worker:
@@ -566,6 +544,9 @@ services:
       REDPANDA_BROKERS: redpanda:9092
       POSTGRES_URL: postgresql://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}
       JAEGER_ENDPOINT: http://jaeger:4317
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio_2024}
     depends_on:
       redpanda:
         condition: service_healthy
@@ -574,7 +555,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 80M
+          memory: 256M
     logging: *logging
 
   embedding-worker:
@@ -590,6 +571,9 @@ services:
       POSTGRES_URL: postgresql://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}
       JAEGER_ENDPOINT: http://jaeger:4317
       EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio_2024}
     depends_on:
       redpanda:
         condition: service_healthy
@@ -598,7 +582,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 80M
+          memory: 256M
     logging: *logging
 
   indexer-worker:
@@ -613,6 +597,9 @@ services:
       QDRANT_URL: http://qdrant:6334
       POSTGRES_URL: postgresql://${POSTGRES_USER:-ragadmin}:${POSTGRES_PASSWORD:-changeme_rag_2024}@postgres:5432/${POSTGRES_DB:-ragpipeline}
       JAEGER_ENDPOINT: http://jaeger:4317
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio_2024}
     depends_on:
       redpanda:
         condition: service_healthy
@@ -623,7 +610,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 80M
+          memory: 256M
     logging: *logging
 
   # ============================================================
@@ -843,7 +830,6 @@ services:
   # ONE-TIME SETUP CONTAINERS  (NOT in the 5G steady-state budget;
   # run manually one at a time, 64M each)
   #   docker compose --profile setup run --rm user-generator
-  #   docker compose --profile setup run --rm acl-seeder
   # ============================================================
 
   user-generator:
@@ -862,22 +848,6 @@ services:
     command: --count 10000 --seed 42 --format summary
     depends_on:
       postgres:
-        condition: service_healthy
-    deploy:
-      resources:
-        limits:
-          memory: 64M
-
-  acl-seeder:
-    <<: *common
-    build:
-      context: ../scripts
-      dockerfile: Dockerfile.acl-seeder
-    container_name: rag-acl-seeder
-    profiles: ["setup"]
-    command: python /app/seed_acl.py --openfga-url http://openfga:8080 --users-count 10000 --seed 42
-    depends_on:
-      openfga:
         condition: service_healthy
     deploy:
       resources:

@@ -11,7 +11,8 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
     "httpx>=0.27" \
     "asyncpg>=0.29" \
     "pydantic>=2.7" \
-    "qdrant-client>=1.9"
+    "qdrant-client>=1.9" \
+    "boto3>=1.34"
 
 COPY app/ ./app/
 

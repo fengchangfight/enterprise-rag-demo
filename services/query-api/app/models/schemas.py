@@ -27,6 +27,9 @@ class QueryRequest(BaseModel):
     params: dict[str, Any] = Field(default_factory=dict)
     filters: QueryFilters = Field(default_factory=QueryFilters)
     stream: bool = False
+    # POC: caller may pass group membership directly; production should
+    # derive it from Keycloak JWT claims.
+    user_groups: list[str] | None = None
 
 
 class SourceDocument(BaseModel):

@@ -1,0 +1,1439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>AcmeCorp — RAG Admin</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#f0f2f5;color:#1a1a2e;min-height:100vh}
+.topbar{background:#1a1a2e;color:#fff;padding:0 32px;height:56px;display:flex;align-items:center;justify-content:space-between}
+.topbar .logo{font-size:20px;font-weight:700;letter-spacing:-0.5px}
+.topbar .logo span{color:#6c5ce7}
+.topbar .tenant{display:flex;align-items:center;gap:8px;font-size:13px}
+.topbar .tenant input{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.25);color:#fff;padding:5px 10px;border-radius:4px;font-size:12px;width:300px;font-family:inherit}
+.topbar .tenant input:focus{outline:none;border-color:#6c5ce7}
+.topbar a.home{color:#aaa;text-decoration:none;font-size:13px}
+.topbar a.home:hover{color:#fff}
+.container{max-width:1100px;margin:24px auto 40px;padding:0 32px}
+.section-title{font-size:14px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#666;margin:28px 0 12px;padding-left:4px}
+.card{background:#fff;border-radius:10px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#888;padding:8px 10px;border-bottom:2px solid #eee}
+td{padding:9px 10px;border-bottom:1px solid #f0f0f0;vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.btn{background:#6c5ce7;color:#fff;border:none;padding:6px 14px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:500;font-family:inherit}
+.btn:hover{background:#5a4bd1}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.secondary{background:#fff;color:#6c5ce7;border:1px solid #6c5ce7}
+.btn.secondary:hover{background:#f4f2ff}
+.btn.danger{background:#fff;color:#c62828;border:1px solid #e0b0b0}
+.btn.danger:hover{background:#fff5f5}
+.btn.sm{padding:4px 10px;font-size:11px}
+.badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600}
+.badge.green{background:#e6f4ea;color:#2e7d32}
+.badge.red{background:#fdecea;color:#c62828}
+.badge.gray{background:#eceff1;color:#546e7a}
+.badge.purple{background:#efecfd;color:#6c5ce7}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-bottom:12px}
+.field label{display:block;font-size:11px;font-weight:600;color:#666;margin-bottom:4px;text-transform:uppercase;letter-spacing:.5px}
+.field input,.field select{width:100%;padding:7px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.field input:focus,.field select:focus,.json-edit:focus{outline:none;border-color:#6c5ce7}
+.field-error{display:none;color:#c62828;font-size:11px;margin-top:4px}
+.test-result{font-size:12px;font-weight:600}
+.test-result.ok{color:#2e7d32}
+.test-result.fail{color:#c62828}
+#source-form{display:none;border-top:1px solid #f0f0f0;margin-top:14px;padding-top:16px}
+.folder-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.folder-row input{flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.folder-row .arrow{color:#999;font-size:13px}
+.folder-row .rm{background:none;border:none;color:#c62828;cursor:pointer;font-size:16px;padding:0 4px}
+.error-bar{background:#fdecea;color:#c62828;border:1px solid #f5c6c6;border-radius:8px;padding:10px 16px;font-size:13px;margin-bottom:16px;display:none;align-items:flex-start;justify-content:space-between;gap:12px}
+.error-bar.show{display:flex}
+.error-bar .close{background:none;border:none;color:#c62828;cursor:pointer;font-size:15px;line-height:1}
+.info-note{background:#fff8e1;color:#8d6e00;border:1px solid #ffe082;border-radius:8px;padding:9px 16px;font-size:12px;margin-bottom:16px}
+.job-card{background:#fff;border-radius:10px;padding:16px 20px;box-shadow:0 1px 3px rgba(0,0,0,.08);margin-bottom:12px}
+.job-card .head{display:flex;align-items:center;gap:10px;margin-bottom:10px;font-size:13px;flex-wrap:wrap}
+.job-card .jid{font-family:"JetBrains Mono","Fira Code",monospace;font-size:11px;color:#888}
+.progress{height:8px;background:#eceff1;border-radius:4px;overflow:hidden;margin:8px 0}
+.progress .bar{height:100%;background:#6c5ce7;border-radius:4px;transition:width .4s}
+.job-card .counts{font-size:12px;color:#666}
+.job-card .error-log{margin-top:8px;background:#0d1117;color:#f85149;border-radius:6px;padding:10px 12px;font-size:11px;font-family:"JetBrains Mono","Fira Code",monospace;max-height:140px;overflow:auto;white-space:pre-wrap}
+.json-view{background:#1a1a2e;color:#dfe6f3;border-radius:8px;padding:14px 16px;font-size:12px;font-family:"JetBrains Mono","Fira Code",monospace;overflow:auto;max-height:320px;white-space:pre}
+.json-edit{width:100%;min-height:220px;background:#fbfcff;border:1px solid #ddd;border-radius:8px;padding:12px 14px;font-size:12px;font-family:"JetBrains Mono","Fira Code",monospace;resize:vertical}
+.toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.toolbar select{padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.muted{color:#888;font-size:12px}
+.empty{padding:24px;text-align:center;color:#999;font-size:13px}
+footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
+.auth-overlay{position:fixed;inset:0;background:rgba(26,26,46,.96);color:#fff;display:none;align-items:center;justify-content:center;z-index:100}
+.auth-overlay.show{display:flex}
+.auth-overlay .box{max-width:480px;background:#23233a;border-radius:12px;padding:32px 36px;text-align:center}
+.auth-overlay h2{font-size:20px;margin-bottom:10px}
+.auth-overlay p{font-size:13px;color:#bbb;line-height:1.6;margin-bottom:8px}
+.auth-overlay .roles{font-family:"JetBrains Mono","Fira Code",monospace;font-size:12px;color:#a29bfe}
+.auth-overlay .btn{margin-top:14px}
+.topbar .tenant-readonly{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#dfe6f3;padding:5px 10px;border-radius:4px;font-size:12px;font-family:"JetBrains Mono","Fira Code",monospace}
+.topbar .user-info{display:flex;align-items:center;gap:12px;font-size:13px}
+.topbar .logout-btn{background:none;border:1px solid rgba(255,255,255,.3);color:#fff;padding:5px 14px;border-radius:4px;cursor:pointer;font-size:12px;font-family:inherit}
+.topbar .logout-btn:hover{background:rgba(255,255,255,.1)}
+.pipe-tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:14px;border-bottom:2px solid #eee;padding-bottom:10px}
+.pipe-tab{padding:6px 14px;border-radius:6px;border:1px solid #ddd;background:#fff;cursor:pointer;font-size:12px;font-weight:500;color:#555;font-family:inherit}
+.pipe-tab:hover{border-color:#6c5ce7;color:#6c5ce7}
+.pipe-tab.active{background:#6c5ce7;border-color:#6c5ce7;color:#fff}
+.pipe-tab .cnt{opacity:.75;font-weight:400}
+.binding-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:#f7f6ff;border:1px solid #e3defc;border-radius:8px;padding:10px 14px;margin-bottom:14px;font-size:12px}
+.binding-bar select{padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.chain-title{font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#666;margin:16px 0 8px}
+.chain-row{display:flex;align-items:stretch;flex-wrap:wrap}
+.node-card{background:#fff;border:2px solid #ddd;border-radius:8px;padding:10px 12px;width:150px;cursor:pointer;font-size:12px}
+.node-card:hover{border-color:#a99ef0}
+.node-card.selected{border-color:#6c5ce7;box-shadow:0 0 0 2px #efecfd}
+.node-card.error{border-color:#e53935;background:#fff7f7}
+.node-card.fixed{background:#f5f6f8;color:#888;cursor:default}
+.node-card .n-label{font-weight:600;font-size:12px;margin-bottom:4px}
+.node-card .n-mod{color:#6c5ce7;font-weight:500;font-size:11px;word-break:break-word}
+.node-card.fixed .n-mod{color:#999}
+.node-card .n-sum{color:#888;font-size:11px;margin-top:3px;word-break:break-word}
+.node-card .n-err{color:#c62828;font-size:10px;margin-top:3px}
+.chain-arrow{align-self:center;color:#bbb;font-size:16px;padding:0 6px}
+.node-panel{border:1px solid #e3defc;border-radius:8px;background:#fbfaff;padding:14px 16px;margin-top:12px}
+.node-panel h4{font-size:13px;margin-bottom:4px}
+.node-panel .desc{color:#888;font-size:12px;margin-bottom:10px}
+.panel-errors{color:#c62828;font-size:12px;margin-top:8px}
+.panel-errors div{margin-top:2px}
+.chip{display:inline-flex;align-items:center;gap:4px;border:1px solid #ddd;border-radius:12px;padding:3px 10px;font-size:11px;margin:2px 6px 2px 0;cursor:pointer;background:#fff;font-weight:400;text-transform:none;letter-spacing:0}
+.chip input{margin:0}
+.pipe-notice{color:#2e7d32;font-size:12px;font-weight:600}
+details.json-details{margin-top:14px}
+details.json-details summary{cursor:pointer;font-size:12px;color:#666;font-weight:600}
+details.json-details .json-view{margin-top:8px}
+</style></head>
+<body>
+
+<div class="topbar">
+  <div class="logo">Acme<span>Corp</span> — RAG Admin</div>
+  <div class="tenant">
+    <a class="home" href="/">← Portal</a>
+    <label>tenant</label>
+    <span class="tenant-readonly" id="tenant-display">—</span>
+  </div>
+  <div class="user-info">
+    <span id="user-name">…</span>
+    <button class="logout-btn" onclick="doLogout()">Sign Out</button>
+  </div>
+</div>
+
+<!-- Shown when the signed-in user lacks rag-admin / rag-platform-admin -->
+<div class="auth-overlay" id="denied-overlay">
+  <div class="box">
+    <h2>Access denied</h2>
+    <p id="denied-user"></p>
+    <p>Your roles: <span class="roles" id="denied-roles"></span></p>
+    <p>This page requires the <b>rag-admin</b> or <b>rag-platform-admin</b> role.<br>Contact a platform administrator to request access.</p>
+    <button class="btn" onclick="doLogout()">Sign in as another user</button>
+  </div>
+</div>
+
+<div class="container">
+
+  <!-- Page is gated by Keycloak SSO (rag-admin / rag-platform-admin) — see init script below. -->
+  <div class="info-note">Tenant is derived from your SSO token (<code>tenant_id</code> claim); all API calls are sent with your Bearer token.</div>
+
+  <div class="error-bar" id="error-bar"><span id="error-text"></span><button class="close" onclick="hideError()">×</button></div>
+
+  <!-- ── Data Sources ── -->
+  <div class="section-title">Data Sources</div>
+  <div class="card">
+    <div class="toolbar" style="justify-content:space-between">
+      <button class="btn secondary sm" onclick="loadSources()">Refresh</button>
+      <button class="btn sm" onclick="toggleSourceForm()">+ Add Nextcloud source</button>
+    </div>
+    <table>
+      <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Pipeline override</th><th>Last run</th><th>Actions</th></tr></thead>
+      <tbody id="sources-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    </table>
+
+    <!-- Collapsible add/edit form — one form serves both modes (see sourceForm state) -->
+    <div id="source-form">
+      <div class="section-title" style="margin:0 0 14px;padding:0" id="source-form-title">Add Nextcloud source</div>
+      <div class="form-grid">
+        <div class="field"><label>Name</label><input id="nc-name">
+          <div class="field-error" id="nc-name-error">A source with this name already exists</div>
+        </div>
+        <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
+        <div class="field"><label>Username</label><input id="nc-username"></div>
+        <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
+        <div class="field"><label>Pipeline override (advanced, overrides type binding)</label><select id="nc-pipeline"><option value="">(use tenant default)</option></select></div>
+      </div>
+      <div class="field" style="margin-bottom:8px"><label>Folder → classification mapping</label></div>
+      <div id="folders-editor"></div>
+      <div class="toolbar" style="margin-top:4px">
+        <button class="btn secondary sm" onclick="addFolderRow();markTestStale()">+ Add folder</button>
+        <button class="btn secondary sm" id="nc-test-btn" onclick="testSourceConnection()">Test connection</button>
+        <span id="nc-test-result" class="test-result"></span>
+      </div>
+      <div class="toolbar" style="margin:4px 0 0">
+        <button class="btn" id="nc-save-btn" onclick="saveSource()">Register source</button>
+        <button class="btn secondary" id="nc-cancel-btn" style="display:none" onclick="cancelEdit()">Cancel</button>
+        <span class="muted" id="nc-save-hint">Run Test connection successfully before saving.</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Ingestion Jobs ── -->
+  <div class="section-title">Ingestion Jobs</div>
+  <div class="muted" style="margin:0 0 10px;padding-left:4px;font-size:12px">Per-document status: query via Adminer (http://localhost:6024, server=postgres, db=ragpipeline) — tables documents / chunks / ingestion_jobs.</div>
+  <div id="jobs-list"><div class="card empty">No jobs triggered in this session.</div></div>
+
+  <!-- ── Pipelines (visual stage editor) ── -->
+  <div class="section-title">Pipelines</div>
+  <div class="card">
+    <div class="pipe-tabs" id="pipe-tabs"></div>
+    <div id="pipe-area"><div class="empty">Loading…</div></div>
+  </div>
+
+  <!-- ── Module Registry ── -->
+  <div class="section-title">Module Registry (standard modules)</div>
+  <div class="info-note">Model-type modules are registered here and become selectable in the pipeline editor's model nodes. Strategy-type modules are provided by the system capability catalog (read-only — see the list at the bottom).</div>
+  <div class="card">
+    <div class="toolbar"><button class="btn secondary sm" onclick="loadModels()">Refresh</button></div>
+    <table>
+      <thead><tr><th>Name</th><th>Type</th><th>Provider</th><th>Model ID</th><th>Active</th><th>Cost / 1k</th></tr></thead>
+      <tbody id="models-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
+    </table>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="section-title" style="margin:0 0 14px;padding:0">Add Model</div>
+    <div class="form-grid">
+      <div class="field"><label>Model name</label><input id="m-name" placeholder="qwen2.5-7b-instruct"></div>
+      <div class="field"><label>Type</label>
+        <select id="m-type"><option value="llm">llm</option><option value="embedding">embedding</option><option value="reranker">reranker</option></select>
+      </div>
+      <div class="field"><label>Provider</label><input id="m-provider" placeholder="litellm"></div>
+      <div class="field"><label>Model ID</label><input id="m-model-id" placeholder="openai/qwen2.5-7b-instruct"></div>
+      <div class="field"><label>Cost per 1k tokens</label><input id="m-cost" type="number" step="0.0001" value="0"></div>
+      <div class="field"><label>Config (JSON, optional)</label><input id="m-config" placeholder='{"api_base":"http://litellm:4000"}'></div>
+    </div>
+    <button class="btn" onclick="addModel()">Add model</button>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="section-title" style="margin:0 0 10px;padding:0">Strategy modules (system capability catalog, read-only)</div>
+    <div class="muted" style="margin-bottom:10px">The catalog mirrors what the worker code actually implements — shipping a new strategy means writing the worker code first, then registering it in the catalog.</div>
+    <div id="strategy-modules"><div class="empty">Loading…</div></div>
+  </div>
+
+</div>
+
+<footer>AcmeCorp Internal Portal &copy; 2026 — For authorized personnel only</footer>
+
+<script src="/js/keycloak.js"></script>
+<script>
+// API base: same-origin relative paths routed through the Traefik gateway
+// (web entrypoint, host port 6013). Same convention as services/chat-ui/index.html
+// (const API = '/api/v1/chat'): Traefik dynamic.yml forwards
+//   /api/v1/ingest|sources|documents  -> ingestion-api:8100
+//   /api/v1/models|pipelines          -> management-api:8300
+// so the page never talks to backend ports directly.
+const API = '/api/v1';
+
+// POC simplification: map the tenant_id claim (Keycloak user attribute) to the
+// tenant UUID used by the backend. In production the backend resolves this
+// mapping itself from the tenants table; the page only displays it.
+const TENANT_MAP = {
+  'tenant-acmecorp':     '00000000-0000-0000-0000-000000000001',
+  'tenant-auditpartners':'00000000-0000-0000-0000-000000000002',
+  'tenant-platform':     '00000000-0000-0000-0000-000000000003'
+};
+
+var keycloak = new Keycloak({
+  url: window.location.origin,  // Traefik forwards /realms and /js to Keycloak (host port 6010)
+  realm: 'acmecorp',
+  clientId: 'portal'
+});
+
+let state = {
+  tenantClaim: null,   // raw tenant_id claim from the token, e.g. "tenant-acmecorp"
+  tenantId: null,      // mapped tenant UUID used in API calls
+  sources: [],
+  pipelines: [],
+  catalog: null,       // GET /modules/catalog response (null while unavailable)
+  bindings: {},        // source_type -> { source_type, pipeline_name, instance_count }
+  pipeTab: 'default',  // 'default' or a source type
+  jobs: {}   // jobId -> { status data, timer }
+};
+
+// Visual pipeline editor state. `config` is a deep clone of the loaded
+// pipeline_config; the editor mutates it in place (known keys only) so
+// unknown fields round-trip untouched.
+let editor = {
+  pipelineId: null,
+  pipelineName: null,
+  pipelineVersion: null,
+  config: null,
+  selectedNode: null,
+  dirty: false,
+  clientErrors: {},   // nodeId -> [msg]
+  serverErrors: {}    // nodeId -> [msg]  (from 422 field_errors)
+};
+
+// Where each catalog node's known fields live inside pipeline_config.
+// `search` = paths (relative to `section`) probed for a param key, first hit
+// wins; `write` = where a previously-absent key is materialized. Anything not
+// reachable through this table is never touched by the editor.
+const NODE_MAP = {
+  parse:         { section: null },
+  redact:        { section: ['ingestion', 'redaction'], search: [[]], write: [] },
+  chunk:         { section: ['ingestion', 'chunking'],  search: [[]], write: [] },
+  embed:         { section: ['ingestion', 'embedding'], model: { key: 'model' }, search: [[]], write: [] },
+  index:         { section: null },
+  rewrite:       { section: ['rewriter'], strategy: ['type'], search: [[]], write: [] },
+  retrieve:      { section: ['retriever'], strategy: ['fusion', 'method'],
+                   search: [['fusion'], ['fusion', 'auto_config'], ['dense'], ['sparse'], []], write: ['fusion'] },
+  rerank:        { section: ['reranker'], model: { key: 'model' }, search: [[]], write: [] },
+  generate:      { section: ['generator'], model: { key: 'model_name' }, search: [[]], write: [] },
+  output_redact: { section: ['redaction'], search: [[]], write: [] }
+};
+
+// ── Helpers ──
+function esc(s) {
+  return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function fmtTime(s) {
+  if (!s) return '—';
+  var d = new Date(s);
+  return isNaN(d) ? esc(s) : d.toLocaleString();
+}
+function showError(msg) {
+  document.getElementById('error-text').textContent = msg;
+  document.getElementById('error-bar').classList.add('show');
+}
+function hideError() {
+  document.getElementById('error-bar').classList.remove('show');
+}
+async function api(method, path, body) {
+  var opts = {
+    method: method,
+    headers: {
+      'Content-Type': 'application/json',
+      'Authorization': 'Bearer ' + keycloak.token
+    }
+  };
+  if (body !== undefined) opts.body = JSON.stringify(body);
+  var r;
+  try {
+    r = await fetch(API + path, opts);
+  } catch (e) {
+    throw new Error('Network error calling ' + path + ': ' + e.message);
+  }
+  if (!r.ok) {
+    if (r.status === 401) {
+      throw new Error('Not signed in / session expired (401 Unauthorized) — please sign in again.');
+    }
+    if (r.status === 403) {
+      throw new Error('Insufficient permissions (403 Forbidden) — the rag-admin/rag-platform-admin role is required, or your token tenant does not match this resource.');
+    }
+    var text = '';
+    try { text = await r.text(); } catch (e) {}
+    var err = new Error(method + ' ' + path + ' → ' + r.status + (text ? ': ' + text.slice(0, 300) : ''));
+    err.status = r.status;
+    try { err.body = JSON.parse(text); } catch (e2) {}
+    throw err;
+  }
+  if (r.status === 204) return null;
+  var ct = r.headers.get('content-type') || '';
+  return ct.indexOf('json') >= 0 ? r.json() : r.text();
+}
+function tenant() { return encodeURIComponent(state.tenantId); }
+function loadAll() {
+  loadSources();
+  loadPipelines();
+  loadModels();
+  loadCatalog();
+  loadBindings();
+}
+
+// ── Data Sources ──
+async function loadSources() {
+  try {
+    var data = await api('GET', '/sources?tenant_id=' + tenant());
+    state.sources = data.items || data || [];
+    renderSources();
+  } catch (e) { showError(e.message); }
+}
+function renderSources() {
+  var tbody = document.getElementById('sources-body');
+  if (!state.sources.length) {
+    tbody.innerHTML = '<tr><td colspan="6" class="empty">No sources registered.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = state.sources.map(function(s) {
+    var st = (s.status || 'unknown').toLowerCase();
+    var cls = st === 'active' || st === 'ok' ? 'green' : (st === 'error' || st === 'failed' ? 'red' : 'gray');
+    var cfg = s.config || {};
+    var pipeline = cfg.pipeline_name ? '<span class="badge purple">' + esc(cfg.pipeline_name) + '</span>' : '<span class="muted">type binding</span>';
+    var sid = s.id || s.source_id;  // backend returns source_id; keep s.id for forward compat
+    return '<tr>' +
+      '<td>' + esc(s.name) + '</td>' +
+      '<td>' + esc(s.source_type) + '</td>' +
+      '<td><span class="badge ' + cls + '">' + esc(s.status || 'unknown') + '</span></td>' +
+      '<td>' + pipeline + '</td>' +
+      '<td>' + fmtTime(s.last_run_at) + '</td>' +
+      '<td style="white-space:nowrap">' +
+        '<button class="btn sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this)">Crawl</button> ' +
+        '<button class="btn secondary sm" onclick="editSource(\'' + esc(sid) + '\')">Edit</button> ' +
+        '<button class="btn danger sm" onclick="deleteSource(\'' + esc(sid) + '\')">Delete</button></td>' +
+      '</tr>';
+  }).join('');
+}
+async function deleteSource(id) {
+  try {
+    await api('DELETE', '/sources/' + encodeURIComponent(id));
+    loadSources();
+  } catch (e) { showError(e.message); }
+}
+async function triggerCrawl(sourceId, btn) {
+  btn.disabled = true;
+  try {
+    var job = await api('POST', '/ingest', {
+      tenant_id: state.tenantId,
+      source_id: sourceId,
+      mode: 'full'
+    });
+    addJob(job.ingestion_job_id);
+  } catch (e) { showError(e.message); }
+  btn.disabled = false;
+}
+
+// ── Source add/edit form (collapsible, inside the Data Sources card) ──
+// One form serves both modes. Add mode requires a successful connection test
+// before saving; edit mode prefills every config field (password stays blank —
+// reads return it masked as "***") and the test is optional.
+var sourceForm = { mode: 'add', editingId: null, testPassed: false };
+
+function addFolderRow(folder, classification) {
+  var row = document.createElement('div');
+  row.className = 'folder-row';
+  row.innerHTML = '<input class="f-folder" placeholder="Folder (e.g. Engineering)" value="' + esc(folder || '') + '">' +
+    '<span class="arrow">→</span>' +
+    '<input class="f-class" placeholder="classification (e.g. engineering)" value="' + esc(classification || '') + '">' +
+    '<button class="rm" title="Remove" onclick="this.parentElement.remove();markTestStale()">×</button>';
+  document.getElementById('folders-editor').appendChild(row);
+}
+function toggleSourceForm() {
+  var form = document.getElementById('source-form');
+  if (form.style.display !== 'none' && sourceForm.mode === 'add') {
+    form.style.display = 'none';   // click again to collapse
+    return;
+  }
+  resetSourceForm('add', null);
+}
+function resetSourceForm(mode, source) {
+  sourceForm.mode = mode;
+  sourceForm.editingId = source ? (source.id || source.source_id) : null;
+  sourceForm.testPassed = false;
+  var cfg = (source && source.config) || {};
+  document.getElementById('source-form-title').textContent =
+    mode === 'edit' ? 'Edit source: ' + (source.name || '') : 'Add Nextcloud source';
+  document.getElementById('nc-name').value = source ? (source.name || '') : 'Nextcloud';
+  document.getElementById('nc-base-url').value = source ? (cfg.base_url || '') : 'http://nextcloud:80';
+  document.getElementById('nc-username').value = source ? (cfg.username || '') : 'admin';
+  var pw = document.getElementById('nc-password');
+  pw.value = '';  // never prefill: config.password comes back masked as "***"
+  pw.placeholder = mode === 'edit' ? '(unchanged)' : '';
+  renderNcPipelineOptions();
+  document.getElementById('nc-pipeline').value = cfg.pipeline_name || '';
+  document.getElementById('folders-editor').innerHTML = '';
+  var folders = (source && cfg.folders) || { Engineering: 'engineering', Legal: 'legal' };
+  Object.keys(folders).forEach(function(f) { addFolderRow(f, folders[f]); });
+  hideNameError();
+  setTestResult('', '');
+  document.getElementById('nc-cancel-btn').style.display = mode === 'edit' ? '' : 'none';
+  document.getElementById('nc-save-btn').textContent = mode === 'edit' ? 'Save changes' : 'Register source';
+  updateSaveButton();
+  document.getElementById('source-form').style.display = '';
+}
+function editSource(id) {
+  var s = null;
+  for (var i = 0; i < state.sources.length; i++) {
+    if ((state.sources[i].id || state.sources[i].source_id) === id) { s = state.sources[i]; break; }
+  }
+  if (!s) { showError('Source not found in the loaded list — refresh and try again.'); return; }
+  resetSourceForm('edit', s);
+  document.getElementById('source-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+function cancelEdit() {
+  resetSourceForm('add', null);   // abandon the edit, back to add mode
+}
+// Any change to the form invalidates a previous successful test (and clears
+// a stale duplicate-name error once the user edits something).
+function markTestStale() {
+  sourceForm.testPassed = false;
+  setTestResult('', '');
+  hideNameError();
+  updateSaveButton();
+}
+function buildSourceConfig() {
+  var folders = {};
+  var rows = document.querySelectorAll('#folders-editor .folder-row');
+  for (var i = 0; i < rows.length; i++) {
+    var f = rows[i].querySelector('.f-folder').value.trim();
+    var c = rows[i].querySelector('.f-class').value.trim();
+    if (f) folders[f] = c || 'internal';
+  }
+  var config = {
+    base_url: document.getElementById('nc-base-url').value.trim(),
+    username: document.getElementById('nc-username').value.trim(),
+    password: document.getElementById('nc-password').value,
+    folders: folders
+  };
+  // Edit mode with an untouched password field: "***" tells the backend to
+  // keep the stored secret.
+  if (sourceForm.mode === 'edit' && !config.password) config.password = '***';
+  var pipelineName = document.getElementById('nc-pipeline').value;
+  if (pipelineName) config.pipeline_name = pipelineName;
+  return config;
+}
+async function testSourceConnection() {
+  // Edit mode with an untouched password field: the test endpoint does not
+  // resolve "***" (only PUT does), so testing would fail with a misleading
+  // 401. Ask for the real password instead; saving without testing is fine.
+  if (sourceForm.mode === 'edit' && !document.getElementById('nc-password').value) {
+    setTestResult('enter the password to test, or Save directly to keep the stored one', '');
+    return;
+  }
+  var btn = document.getElementById('nc-test-btn');
+  btn.disabled = true;
+  sourceForm.testPassed = false;
+  setTestResult('testing…', '');
+  updateSaveButton();
+  try {
+    var res = await api('POST', '/sources/test', {
+      source_type: 'nextcloud',
+      config: buildSourceConfig()
+    });
+    if (res && res.ok) {
+      sourceForm.testPassed = true;
+      // sample is an object ({name, ref, ...}) on the live backend; tolerate a plain string too
+      var sample = res.sample ? (typeof res.sample === 'string' ? res.sample : (res.sample.name || res.sample.ref || '')) : '';
+      setTestResult('✓ ' + (res.message || 'connection ok') + (sample ? ' · sample: ' + sample : ''), 'ok');
+    } else {
+      setTestResult('✗ ' + ((res && res.message) || 'connection failed'), 'fail');
+    }
+  } catch (e) {
+    setTestResult('✗ ' + e.message, 'fail');
+  }
+  btn.disabled = false;
+  updateSaveButton();
+}
+async function saveSource() {
+  var name = document.getElementById('nc-name').value.trim();
+  hideNameError();
+  try {
+    if (sourceForm.mode === 'edit') {
+      await api('PUT', '/sources/' + encodeURIComponent(sourceForm.editingId), {
+        name: name,
+        config: buildSourceConfig()
+      });
+    } else {
+      await api('POST', '/sources', {
+        tenant_id: state.tenantId,
+        source_type: 'nextcloud',
+        name: name,
+        config: buildSourceConfig()
+      });
+    }
+    document.getElementById('source-form').style.display = 'none';
+    loadSources();
+  } catch (e) {
+    if (e.status === 409) showNameError();   // duplicate type+name: inline error under the name field
+    showError(e.message);
+  }
+}
+function showNameError() { document.getElementById('nc-name-error').style.display = 'block'; }
+function hideNameError() { document.getElementById('nc-name-error').style.display = 'none'; }
+function setTestResult(text, cls) {
+  var el = document.getElementById('nc-test-result');
+  el.textContent = text;
+  el.className = 'test-result' + (cls ? ' ' + cls : '');
+}
+function updateSaveButton() {
+  var needTest = sourceForm.mode === 'add' && !sourceForm.testPassed;
+  document.getElementById('nc-save-btn').disabled = needTest;
+  document.getElementById('nc-save-hint').style.display = needTest ? '' : 'none';
+}
+// Options for the per-source pipeline override, from the pipelines already
+// loaded for this tenant. Empty value = fall back to the tenant default pipeline.
+function renderNcPipelineOptions() {
+  var sel = document.getElementById('nc-pipeline');
+  var keep = sel.value;
+  var names = [];
+  for (var i = 0; i < state.pipelines.length; i++) {
+    if (names.indexOf(state.pipelines[i].pipeline_name) < 0) names.push(state.pipelines[i].pipeline_name);
+  }
+  sel.innerHTML = '<option value="">(use tenant default)</option>' + names.map(function(n) {
+    return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
+  }).join('');
+  if (keep && names.indexOf(keep) >= 0) sel.value = keep;
+}
+
+// ── Ingestion Jobs (2s polling) ──
+function addJob(jobId) {
+  if (!jobId) { showError('Ingest started but no ingestion_job_id returned.'); return; }
+  state.jobs[jobId] = { data: { status: 'queued' }, timer: null };
+  renderJobs();
+  pollJob(jobId);
+  state.jobs[jobId].timer = setInterval(function() { pollJob(jobId); }, 2000);
+}
+async function pollJob(jobId) {
+  try {
+    var data = await api('GET', '/ingest/' + encodeURIComponent(jobId) + '/status');
+    state.jobs[jobId].data = data;
+    renderJobs();
+    if (data.status === 'completed' || data.status === 'failed') {
+      clearInterval(state.jobs[jobId].timer);
+      state.jobs[jobId].timer = null;
+    }
+  } catch (e) {
+    clearInterval(state.jobs[jobId].timer);
+    state.jobs[jobId].timer = null;
+    showError(e.message);
+  }
+}
+function renderJobs() {
+  var el = document.getElementById('jobs-list');
+  var ids = Object.keys(state.jobs);
+  if (!ids.length) {
+    el.innerHTML = '<div class="card empty">No jobs triggered in this session.</div>';
+    return;
+  }
+  el.innerHTML = ids.map(function(id) {
+    var d = state.jobs[id].data;
+    var st = d.status || 'unknown';
+    var total = d.total_docs || 0;
+    var done = (d.processed_docs || 0) + (d.failed_docs || 0);
+    var pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : (st === 'completed' ? 100 : 0);
+    var cls = st === 'completed' ? 'green' : (st === 'failed' ? 'red' : 'purple');
+    var errLog = '';
+    if (st === 'failed' && d.error_log) {
+      var lines = Array.isArray(d.error_log) ? d.error_log.slice(0, 5) : String(d.error_log).split('\n').slice(0, 5);
+      errLog = '<div class="error-log">' + esc(lines.join('\n')) + '</div>';
+    }
+    return '<div class="job-card">' +
+      '<div class="head"><span class="badge ' + cls + '">' + esc(st) + '</span>' +
+      '<span class="jid">' + esc(id) + '</span>' +
+      '<span class="muted">started ' + fmtTime(d.started_at) + (d.completed_at ? ' · finished ' + fmtTime(d.completed_at) : '') + '</span></div>' +
+      '<div class="progress"><div class="bar" style="width:' + pct + '%"></div></div>' +
+      '<div class="counts">total ' + total + ' · processed ' + (d.processed_docs || 0) + ' · failed ' + (d.failed_docs || 0) + ' (' + pct + '%)</div>' +
+      errLog + '</div>';
+  }).join('');
+}
+
+// ── Module catalog + pipeline bindings ──
+async function loadCatalog() {
+  try {
+    state.catalog = await api('GET', '/modules/catalog?tenant_id=' + tenant());
+  } catch (e) {
+    state.catalog = null;
+    showError('Module catalog unavailable: ' + e.message);
+  }
+  renderModuleRegistry();
+  renderPipeArea();
+}
+async function loadBindings() {
+  try {
+    var data = await api('GET', '/pipeline-bindings?tenant_id=' + tenant());
+    var items = (data && data.items) || [];
+    state.bindings = {};
+    items.forEach(function(b) { state.bindings[b.source_type] = b; });
+  } catch (e) {
+    state.bindings = {};  // endpoint may not exist yet; tabs fall back to sources only
+  }
+  renderPipeArea();
+}
+
+// ── Pipelines (visual stage editor) ──
+async function loadPipelines() {
+  try {
+    var data = await api('GET', '/pipelines?tenant_id=' + tenant());
+    state.pipelines = data.items || [];
+  } catch (e) { showError(e.message); }
+  renderNcPipelineOptions();
+  // keep the editor on the same pipeline if it still exists (id may change
+  // after a version bump, so fall back to matching by name)
+  var cur = null;
+  if (editor.pipelineId) cur = findPipeline(editor.pipelineId);
+  if (!cur && editor.pipelineName) cur = findPipelineByName(editor.pipelineName);
+  initEditor(cur || defaultPipelineForTab());
+  renderPipeArea();
+}
+function findPipeline(id) {
+  for (var i = 0; i < state.pipelines.length; i++) {
+    if (state.pipelines[i].id === id) return state.pipelines[i];
+  }
+  return null;
+}
+function findPipelineByName(name) {
+  for (var i = 0; i < state.pipelines.length; i++) {
+    if (state.pipelines[i].pipeline_name === name) return state.pipelines[i];
+  }
+  return null;
+}
+function defaultPipelineForTab() {
+  if (state.pipeTab !== 'default') {
+    var b = state.bindings[state.pipeTab];
+    if (b && b.pipeline_name) {
+      var p = findPipelineByName(b.pipeline_name);
+      if (p) return p;
+    }
+  }
+  for (var i = 0; i < state.pipelines.length; i++) {
+    if (state.pipelines[i].is_default) return state.pipelines[i];
+  }
+  return state.pipelines[0] || null;
+}
+function initEditor(p) {
+  editor.pipelineId = p ? p.id : null;
+  editor.pipelineName = p ? p.pipeline_name : null;
+  editor.pipelineVersion = p ? p.version : null;
+  editor.config = p ? JSON.parse(JSON.stringify(p.pipeline_config || {})) : null;
+  editor.dirty = false;
+  editor.clientErrors = {};
+  editor.serverErrors = {};
+  validateEditor();
+}
+function confirmDiscard() {
+  return !editor.dirty || confirm('Discard unsaved changes to "' + (editor.pipelineName || '') + '"?');
+}
+
+// ── config access helpers (known keys only; everything else untouched) ──
+function cfgGetPath(obj, path) {
+  var cur = obj;
+  for (var i = 0; i < path.length; i++) {
+    if (cur == null || typeof cur !== 'object') return undefined;
+    cur = cur[path[i]];
+  }
+  return cur;
+}
+function cfgEnsurePath(obj, path) {
+  var cur = obj;
+  for (var i = 0; i < path.length; i++) {
+    if (cur[path[i]] == null || typeof cur[path[i]] !== 'object') cur[path[i]] = {};
+    cur = cur[path[i]];
+  }
+  return cur;
+}
+function cfgParamGet(config, nid, key) {
+  var map = NODE_MAP[nid];
+  if (!map || !map.section) return undefined;
+  var sec = cfgGetPath(config, map.section);
+  if (sec == null) return undefined;
+  var paths = map.search || [[]];
+  for (var i = 0; i < paths.length; i++) {
+    var loc = cfgGetPath(sec, paths[i]);
+    if (loc != null && typeof loc === 'object' && Object.prototype.hasOwnProperty.call(loc, key)) return loc[key];
+  }
+  return undefined;
+}
+function cfgParamWrite(config, nid, key, value) {
+  var map = NODE_MAP[nid];
+  if (!map || !map.section) return;
+  var sec = cfgEnsurePath(config, map.section);
+  var paths = map.search || [[]];
+  for (var i = 0; i < paths.length; i++) {
+    var loc = cfgGetPath(sec, paths[i]);
+    if (loc != null && typeof loc === 'object' && Object.prototype.hasOwnProperty.call(loc, key)) {
+      loc[key] = value;
+      return;
+    }
+  }
+  cfgEnsurePath(sec, map.write || [])[key] = value;
+}
+// Direct write for a fixed key (model name, prompt, fallback). Empty value
+// deletes the key (e.g. fallback "(none)").
+function cfgDirectWrite(config, path, key, value) {
+  var sec = cfgEnsurePath(config, path);
+  if (value === undefined || value === null || value === '') delete sec[key];
+  else sec[key] = value;
+}
+
+// ── validation ──
+function validateEditor() {
+  editor.clientErrors = {};
+  if (!state.catalog || !editor.config) return;
+  var chains = state.catalog.chains || {};
+  ['ingestion', 'query'].forEach(function(chain) {
+    (chains[chain] || []).forEach(function(nid) {
+      var errs = validateNode(nid);
+      if (errs.length) editor.clientErrors[nid] = errs;
+    });
+  });
+}
+function validateNode(nid) {
+  var errs = [];
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var map = NODE_MAP[nid] || {};
+  if (node.kind === 'strategy') {
+    var sts = node.strategies || [];
+    var sid = getStrategyId(nid, node);
+    var st = findStrategy(node, sid);
+    if (sts.length && !st) errs.push('unknown strategy "' + sid + '"');
+    validateParams(nid, (st && st.params_schema) || {}, errs);
+  } else if (node.kind === 'model' && map.model) {
+    var cur = cfgGetPath(editor.config, map.section.concat([map.model.key]));
+    var models = modelsForType(node.model_type);
+    if (!cur) errs.push('no model selected');
+    else if (models.length && !models.some(function(m) { return m.model_name === cur; })) {
+      errs.push('model "' + cur + '" is not registered as ' + node.model_type);
+    }
+    validateParams(nid, node.params_schema || {}, errs);
+    if (nid === 'generate') {
+      var prompts = state.catalog.prompts || [];
+      var pr = cfgGetPath(editor.config, ['generator', 'prompt_name']);
+      if (!pr) errs.push('no prompt selected');
+      else if (prompts.length && !prompts.some(function(p) { return p.prompt_name === pr; })) {
+        errs.push('prompt "' + pr + '" is not registered');
+      }
+    }
+  }
+  if (nid === 'chunk') {
+    var size = cfgParamGet(editor.config, nid, 'chunk_size_chars');
+    var ov = cfgParamGet(editor.config, nid, 'chunk_overlap_chars');
+    if (typeof size === 'number' && typeof ov === 'number' && ov >= size) {
+      errs.push('chunk_overlap_chars must be smaller than chunk_size_chars');
+    }
+  }
+  return errs;
+}
+function validateParams(nid, schema, errs) {
+  Object.keys(schema).forEach(function(k) {
+    var spec = schema[k] || {};
+    var v = cfgParamGet(editor.config, nid, k);
+    if (spec.type === 'int' || spec.type === 'float') {
+      if (v === undefined || v === null || v === '' || typeof v !== 'number' || isNaN(v)) {
+        errs.push(k + ' is required');
+        return;
+      }
+      if (spec.type === 'int' && v % 1 !== 0) errs.push(k + ' must be an integer');
+      if (spec.min !== undefined && v < spec.min) errs.push(k + ' must be ≥ ' + spec.min);
+      if (spec.max !== undefined && v > spec.max) errs.push(k + ' must be ≤ ' + spec.max);
+    } else if (spec.type === 'multi') {
+      if (v !== undefined && !Array.isArray(v)) errs.push(k + ' must be a list');
+    } else if (spec.type === 'string') {
+      if ((v === undefined || v === null || v === '') && spec.default === undefined) errs.push(k + ' is required');
+      else if (spec.options && v && spec.options.indexOf(v) < 0) errs.push(k + ' must be one of: ' + spec.options.join(', '));
+    }
+  });
+}
+function hasClientErrors() {
+  return Object.keys(editor.clientErrors).some(function(k) { return editor.clientErrors[k].length; });
+}
+function modelsForType(t) {
+  return (state.catalog && state.catalog.models || []).filter(function(m) { return m.model_type === t; });
+}
+function findStrategy(node, sid) {
+  var sts = node.strategies || [];
+  for (var i = 0; i < sts.length; i++) if (sts[i].id === sid) return sts[i];
+  return null;
+}
+function getStrategyId(nid, node) {
+  var map = NODE_MAP[nid] || {};
+  if (map.strategy) {
+    var v = cfgGetPath(editor.config, map.section.concat(map.strategy));
+    if (v !== undefined && v !== null) return v;
+  }
+  var sts = node.strategies || [];
+  return sts.length ? sts[0].id : null;
+}
+
+// ── tabs + binding bar ──
+function sourceTypes() {
+  var types = {};
+  state.sources.forEach(function(s) { if (s.source_type) types[s.source_type] = true; });
+  Object.keys(state.bindings).forEach(function(t) { types[t] = true; });
+  return Object.keys(types).sort();
+}
+function instanceCount(t) {
+  var b = state.bindings[t];
+  if (b && b.instance_count != null) return b.instance_count;
+  return state.sources.filter(function(s) { return s.source_type === t; }).length;
+}
+function renderPipeTabs() {
+  var el = document.getElementById('pipe-tabs');
+  if (!el) return;
+  var types = sourceTypes();
+  if (state.pipeTab !== 'default' && types.indexOf(state.pipeTab) < 0) state.pipeTab = 'default';
+  var html = '<button class="pipe-tab' + (state.pipeTab === 'default' ? ' active' : '') +
+    '" onclick="switchPipeTab(\'default\')">Tenant default (query)</button>';
+  types.forEach(function(t) {
+    html += '<button class="pipe-tab' + (state.pipeTab === t ? ' active' : '') +
+      '" onclick="switchPipeTab(\'' + esc(t) + '\')">' + esc(t) + ' <span class="cnt">(' + instanceCount(t) + ')</span></button>';
+  });
+  el.innerHTML = html;
+}
+function switchPipeTab(t) {
+  if (t === state.pipeTab) return;
+  if (!confirmDiscard()) return;
+  state.pipeTab = t;
+  editor.selectedNode = null;
+  initEditor(defaultPipelineForTab());
+  renderPipeArea();
+}
+function bindingBarHtml() {
+  var t = state.pipeTab;
+  var b = state.bindings[t] || {};
+  var html = '<div class="binding-bar"><b>' + esc(t) + '</b><span class="muted">' + instanceCount(t) + ' instance(s)</span>' +
+    '<label class="muted">type binding:</label><select onchange="onBindingChange(this)">' +
+    '<option value="">(use tenant default)</option>';
+  state.pipelines.forEach(function(p) {
+    html += '<option value="' + esc(p.pipeline_name) + '"' + (b.pipeline_name === p.pipeline_name ? ' selected' : '') + '>' + esc(p.pipeline_name) + '</option>';
+  });
+  html += '</select><span class="muted">all ' + esc(t) + ' sources without an instance-level override use this pipeline</span></div>';
+  return html;
+}
+async function onBindingChange(sel) {
+  var t = state.pipeTab;
+  var name = sel.value;
+  if (editor.dirty && !confirm('Switching the binding loads the newly bound pipeline and discards unsaved edits. Continue?')) {
+    renderPipeArea();  // restore the select to its previous value
+    return;
+  }
+  try {
+    if (name) {
+      await api('PUT', '/pipeline-bindings', { tenant_id: state.tenantId, source_type: t, pipeline_name: name });
+    } else {
+      await api('DELETE', '/pipeline-bindings?tenant_id=' + tenant() + '&source_type=' + encodeURIComponent(t));
+    }
+  } catch (e) { showError(e.message); }
+  await loadBindings();
+  editor.selectedNode = null;
+  initEditor(defaultPipelineForTab());
+  renderPipeArea();
+}
+
+// ── editor rendering ──
+function renderPipeArea() {
+  renderPipeTabs();
+  var area = document.getElementById('pipe-area');
+  if (!area) return;
+  if (!state.pipelines.length) {
+    area.innerHTML = '<div class="empty">No pipelines for this tenant.</div>';
+    return;
+  }
+  if (!editor.config) initEditor(defaultPipelineForTab());
+  var html = '';
+  if (state.pipeTab !== 'default') html += bindingBarHtml();
+  html += toolbarHtml();
+  html += '<div id="pipe-chains">' + chainsHtml() + '</div>';
+  html += '<div id="pipe-panel-wrap">' + panelHtml() + '</div>';
+  html += actionBarHtml();
+  html += '<details class="json-details"><summary>pipeline_config JSON preview (read-only, live)</summary>' +
+    '<div class="json-view" id="pipe-json-preview">' + esc(JSON.stringify(editor.config, null, 2)) + '</div></details>';
+  area.innerHTML = html;
+}
+function toolbarHtml() {
+  var html = '<div class="toolbar"><select id="pipeline-select" onchange="onPipelineSelect()">';
+  state.pipelines.forEach(function(p) {
+    html += '<option value="' + esc(p.id) + '"' + (p.id === editor.pipelineId ? ' selected' : '') + '>' +
+      esc(p.pipeline_name) + ' (v' + esc(p.version) + ')' + (p.is_default ? ' ★ default' : '') + '</option>';
+  });
+  html += '</select><button class="btn secondary sm" onclick="refreshPipelines()">Refresh</button>';
+  if (state.pipeTab === 'default') {
+    html += '<button class="btn secondary sm" onclick="setDefaultPipeline()">Set as tenant default</button>';
+  }
+  html += '<span class="muted">' + (editor.dirty ? 'unsaved changes' : '') + '</span></div>';
+  return html;
+}
+function actionBarHtml() {
+  var html = '<div class="toolbar" style="margin-top:14px">';
+  html += '<button class="btn" id="pipe-save-btn" onclick="savePipelineEditor()"' + (hasClientErrors() ? ' disabled' : '') + '>Save as new version</button>';
+  html += '<button class="btn secondary" onclick="clonePipeline(false)">Clone as new pipeline</button>';
+  if (state.pipeTab !== 'default') {
+    html += '<button class="btn secondary" onclick="clonePipeline(true)">Create &amp; bind to "' + esc(state.pipeTab) + '"</button>';
+  }
+  html += '<span class="pipe-notice" id="pipe-notice"></span></div>';
+  return html;
+}
+function chainsHtml() {
+  if (!state.catalog) {
+    return '<div class="info-note" style="margin:6px 0 0">Module catalog unavailable — the visual editor is disabled until the management-api catalog endpoint is reachable. Use Refresh to retry.</div>';
+  }
+  var chains = state.catalog.chains || {};
+  var html = '';
+  ['ingestion', 'query'].forEach(function(chain) {
+    var ids = chains[chain] || [];
+    html += '<div class="chain-title">' + (chain === 'ingestion' ? 'Ingestion' : 'Query') + '</div><div class="chain-row">';
+    ids.forEach(function(nid, i) {
+      if (i > 0) html += '<div class="chain-arrow">→</div>';
+      html += nodeCardHtml(nid);
+    });
+    html += '</div>';
+  });
+  return html;
+}
+function nodeCardHtml(nid) {
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var kind = node.kind || 'strategy';
+  var errs = (editor.clientErrors[nid] || []).concat(editor.serverErrors[nid] || []);
+  var cls = 'node-card' + (kind === 'fixed' ? ' fixed' : '') +
+    (editor.selectedNode === nid ? ' selected' : '') + (errs.length ? ' error' : '');
+  var sum = nodeSummary(nid, node);
+  var onclick = kind === 'fixed' ? '' : ' onclick="openNode(\'' + nid + '\')"';
+  return '<div class="' + cls + '"' + onclick + '>' +
+    '<div class="n-label">' + esc(node.label || nid) + (kind === 'fixed' ? ' <span class="badge gray">fixed</span>' : '') + '</div>' +
+    '<div class="n-mod">' + esc(sum.mod) + '</div>' +
+    (sum.sum ? '<div class="n-sum">' + esc(sum.sum) + '</div>' : '') +
+    (errs.length ? '<div class="n-err">' + esc(errs[0]) + (errs.length > 1 ? ' (+' + (errs.length - 1) + ' more)' : '') + '</div>' : '') +
+    '</div>';
+}
+function nodeSummary(nid, node) {
+  var map = NODE_MAP[nid] || {};
+  if (node.kind === 'fixed' || !map.section) return { mod: 'fixed', sum: '' };
+  if (node.kind === 'model' && map.model) {
+    var m = cfgGetPath(editor.config, map.section.concat([map.model.key]));
+    var parts = [];
+    var schema = node.params_schema || {};
+    var keys = Object.keys(schema);
+    if (keys.length) {
+      var v = cfgParamGet(editor.config, nid, keys[0]);
+      if (v === undefined) v = schema[keys[0]].default;
+      parts.push(keys[0] + ': ' + v);
+    }
+    if (nid === 'generate') {
+      var pr = cfgGetPath(editor.config, ['generator', 'prompt_name']);
+      if (pr) parts.push('prompt: ' + pr);
+    }
+    return { mod: m || '(no model)', sum: parts.join(' · ') };
+  }
+  var sid = getStrategyId(nid, node);
+  var st = findStrategy(node, sid);
+  var parts2 = [];
+  var ps = (st && st.params_schema) || {};
+  Object.keys(ps).slice(0, 2).forEach(function(k) {
+    var v = cfgParamGet(editor.config, nid, k);
+    if (v === undefined) v = ps[k].default;
+    if (Array.isArray(v)) v = v.length ? v.length + ' items' : 'none';
+    parts2.push(k + ': ' + v);
+  });
+  return { mod: (st && (st.label || st.id)) || sid || '(none)', sum: parts2.join(' · ') };
+}
+function openNode(nid) {
+  editor.selectedNode = editor.selectedNode === nid ? null : nid;
+  var c = document.getElementById('pipe-chains');
+  if (c) c.innerHTML = chainsHtml();
+  var w = document.getElementById('pipe-panel-wrap');
+  if (w) w.innerHTML = panelHtml();
+}
+
+// ── node config panel ──
+function panelHtml() {
+  var nid = editor.selectedNode;
+  if (!nid || !state.catalog) return '';
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var map = NODE_MAP[nid] || {};
+  var html = '<div class="node-panel"><h4>' + esc(node.label || nid) + '</h4>';
+  if (node.description) html += '<div class="desc">' + esc(node.description) + '</div>';
+  if (node.kind === 'fixed' || !map.section) {
+    html += '<div class="muted">Fixed stage — no configurable module.</div>';
+  } else if (node.kind === 'strategy') {
+    var sts = node.strategies || [];
+    var sid = getStrategyId(nid, node);
+    html += '<div class="form-grid"><div class="field"><label>Strategy</label><select' + (sts.length <= 1 ? ' disabled' : '') + ' onchange="onStrategyChange(\'' + nid + '\', this)">';
+    sts.forEach(function(s) {
+      html += '<option value="' + esc(s.id) + '"' + (s.id === sid ? ' selected' : '') + '>' + esc(s.label || s.id) + '</option>';
+    });
+    html += '</select></div></div>';
+    var st = findStrategy(node, sid);
+    html += paramsFormHtml(nid, (st && st.params_schema) || {});
+  } else if (node.kind === 'model' && map.model) {
+    var models = modelsForType(node.model_type);
+    var cur = cfgGetPath(editor.config, map.section.concat([map.model.key]));
+    html += '<div class="form-grid"><div class="field"><label>Model (' + esc(node.model_type || '') + ')</label><select onchange="onModelChange(\'' + nid + '\', this)">';
+    if (!models.length) html += '<option value="">(no ' + esc(node.model_type || '') + ' models registered)</option>';
+    models.forEach(function(m) {
+      html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === cur ? ' selected' : '') + '>' +
+        esc(m.model_name + ' (' + m.provider + '/' + m.model_id + ')') + '</option>';
+    });
+    if (cur && !models.some(function(m) { return m.model_name === cur; })) {
+      html += '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' (not in registry)</option>';
+    }
+    html += '</select></div></div>';
+    html += paramsFormHtml(nid, node.params_schema || {});
+    if (nid === 'generate') html += generateExtrasHtml();
+  }
+  html += '<div class="panel-errors" id="panel-errors">' + panelErrorsHtml(nid) + '</div></div>';
+  return html;
+}
+function generateExtrasHtml() {
+  var sec = cfgGetPath(editor.config, ['generator']) || {};
+  var prompts = (state.catalog && state.catalog.prompts) || [];
+  var models = modelsForType('generation');
+  var html = '<div class="form-grid">';
+  html += '<div class="field"><label>Prompt</label><select onchange="onPromptChange(this)">';
+  if (!prompts.length) html += '<option value="">(no prompts registered)</option>';
+  prompts.forEach(function(p) {
+    html += '<option value="' + esc(p.prompt_name) + '"' + (p.prompt_name === sec.prompt_name ? ' selected' : '') + '>' +
+      esc(p.prompt_name + (p.version != null ? ' (v' + p.version + ')' : '')) + '</option>';
+  });
+  if (sec.prompt_name && !prompts.some(function(p) { return p.prompt_name === sec.prompt_name; })) {
+    html += '<option value="' + esc(sec.prompt_name) + '" selected>' + esc(sec.prompt_name) + ' (not in registry)</option>';
+  }
+  html += '</select></div>';
+  html += '<div class="field"><label>Fallback model</label><select onchange="onFallbackChange(this)"><option value="">(none)</option>';
+  models.forEach(function(m) {
+    html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === sec.fallback_model ? ' selected' : '') + '>' + esc(m.model_name) + '</option>';
+  });
+  if (sec.fallback_model && !models.some(function(m) { return m.model_name === sec.fallback_model; })) {
+    html += '<option value="' + esc(sec.fallback_model) + '" selected>' + esc(sec.fallback_model) + ' (not in registry)</option>';
+  }
+  html += '</select></div></div>';
+  return html;
+}
+function paramsFormHtml(nid, schema) {
+  var keys = Object.keys(schema || {});
+  if (!keys.length) return '';
+  var html = '<div class="form-grid">';
+  keys.forEach(function(k) { html += paramFieldHtml(nid, k, schema[k] || {}); });
+  return html + '</div>';
+}
+function paramFieldHtml(nid, key, spec) {
+  var v = cfgParamGet(editor.config, nid, key);
+  if (v === undefined || v === null) v = spec.default;
+  var label = '<label>' + esc(key) + '</label>';
+  if (spec.type === 'bool') {
+    return '<div class="field">' + label + '<div><input type="checkbox"' + (v ? ' checked' : '') +
+      ' onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'bool\', this)"></div></div>';
+  }
+  if (spec.type === 'int' || spec.type === 'float') {
+    var attrs = '';
+    if (spec.min !== undefined) attrs += ' min="' + spec.min + '"';
+    if (spec.max !== undefined) attrs += ' max="' + spec.max + '"';
+    attrs += spec.type === 'int' ? ' step="1"' : ' step="any"';
+    return '<div class="field">' + label + '<input type="number"' + attrs + ' value="' + esc(v == null ? '' : v) +
+      '" oninput="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'' + spec.type + '\', this)"></div>';
+  }
+  if (spec.type === 'multi') {
+    var vals = Array.isArray(v) ? v : [];
+    if (spec.options && spec.options.length) {
+      var chips = '<div id="pm-' + nid + '-' + esc(key) + '">';
+      spec.options.forEach(function(opt) {
+        chips += '<label class="chip"><input type="checkbox" value="' + esc(opt) + '"' + (vals.indexOf(opt) >= 0 ? ' checked' : '') +
+          ' onchange="onMultiToggle(\'' + nid + '\', \'' + esc(key) + '\')">' + esc(opt) + '</label>';
+      });
+      return '<div class="field">' + label + chips + '</div></div>';
+    }
+    return '<div class="field">' + label + '<input type="text" value="' + esc(vals.join(', ')) +
+      '" placeholder="comma-separated" onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'multi-text\', this)"></div>';
+  }
+  // string (select when options are given)
+  if (spec.options && spec.options.length) {
+    var opts = '';
+    spec.options.forEach(function(opt) {
+      opts += '<option value="' + esc(opt) + '"' + (opt === v ? ' selected' : '') + '>' + esc(opt) + '</option>';
+    });
+    return '<div class="field">' + label + '<select onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'string\', this)">' + opts + '</select></div>';
+  }
+  return '<div class="field">' + label + '<input type="text" value="' + esc(v == null ? '' : v) +
+    '" onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'string\', this)"></div>';
+}
+function panelErrorsHtml(nid) {
+  var errs = (editor.clientErrors[nid] || []).concat(editor.serverErrors[nid] || []);
+  return errs.map(function(m) { return '<div>⚠ ' + esc(m) + '</div>'; }).join('');
+}
+
+// ── panel event handlers ──
+function onParamChange(nid, key, type, el) {
+  var v;
+  if (type === 'bool') v = el.checked;
+  else if (type === 'int' || type === 'float') v = el.value === '' ? null : Number(el.value);
+  else if (type === 'multi-text') {
+    v = el.value.split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s; });
+  } else v = el.value;
+  cfgParamWrite(editor.config, nid, key, v);
+  afterNodeEdit(nid);
+}
+function onMultiToggle(nid, key) {
+  var box = document.getElementById('pm-' + nid + '-' + key);
+  var vals = [];
+  if (box) box.querySelectorAll('input:checked').forEach(function(c) { vals.push(c.value); });
+  cfgParamWrite(editor.config, nid, key, vals);
+  afterNodeEdit(nid);
+}
+function onStrategyChange(nid, sel) {
+  var map = NODE_MAP[nid];
+  if (map.strategy) {
+    var parent = cfgEnsurePath(editor.config, map.section.concat(map.strategy.slice(0, -1)));
+    parent[map.strategy[map.strategy.length - 1]] = sel.value;
+  }
+  // materialize the new strategy's default params where the config has none
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var st = findStrategy(node, sel.value);
+  var ps = (st && st.params_schema) || {};
+  Object.keys(ps).forEach(function(k) {
+    if (cfgParamGet(editor.config, nid, k) === undefined && ps[k].default !== undefined) {
+      cfgParamWrite(editor.config, nid, k, ps[k].default);
+    }
+  });
+  editor.dirty = true;
+  delete editor.serverErrors[nid];
+  validateEditor();
+  renderPipeArea();  // the whole form changes with the strategy
+}
+function onModelChange(nid, sel) {
+  var map = NODE_MAP[nid];
+  cfgDirectWrite(editor.config, map.section, map.model.key, sel.value);
+  afterNodeEdit(nid);
+}
+function onPromptChange(sel) {
+  cfgDirectWrite(editor.config, ['generator'], 'prompt_name', sel.value);
+  afterNodeEdit('generate');
+}
+function onFallbackChange(sel) {
+  cfgDirectWrite(editor.config, ['generator'], 'fallback_model', sel.value);
+  afterNodeEdit('generate');
+}
+// After a panel edit: re-validate and update cards / preview / Save state
+// without re-rendering the panel itself (keeps input focus).
+function afterNodeEdit(nid) {
+  editor.dirty = true;
+  delete editor.serverErrors[nid];
+  validateEditor();
+  var chains = document.getElementById('pipe-chains');
+  if (chains) chains.innerHTML = chainsHtml();
+  var prev = document.getElementById('pipe-json-preview');
+  if (prev) prev.textContent = JSON.stringify(editor.config, null, 2);
+  var save = document.getElementById('pipe-save-btn');
+  if (save) save.disabled = hasClientErrors();
+  var pe = document.getElementById('panel-errors');
+  if (pe) pe.innerHTML = panelErrorsHtml(nid);
+}
+
+// ── pipeline select / actions ──
+function onPipelineSelect() {
+  var id = document.getElementById('pipeline-select').value;
+  if (id === editor.pipelineId) return;
+  if (!confirmDiscard()) {
+    document.getElementById('pipeline-select').value = editor.pipelineId;
+    return;
+  }
+  editor.selectedNode = null;
+  initEditor(findPipeline(id));
+  renderPipeArea();
+}
+function refreshPipelines() {
+  if (!confirmDiscard()) return;
+  editor.selectedNode = null;
+  loadPipelines();
+  loadCatalog();
+  loadBindings();
+}
+function setNotice(msg) {
+  var el = document.getElementById('pipe-notice');
+  if (el) el.textContent = msg;
+}
+async function savePipelineEditor() {
+  if (!editor.config || !editor.pipelineId) return;
+  if (!state.catalog) { showError('Module catalog unavailable — cannot save from the visual editor.'); return; }
+  validateEditor();
+  if (hasClientErrors()) {
+    showError('Fix the validation errors marked on the stage cards before saving.');
+    renderPipeArea();
+    return;
+  }
+  try {
+    var resp = await api('PUT', '/pipelines/' + encodeURIComponent(editor.pipelineId), { pipeline_config: editor.config });
+    var v = resp && resp.version != null ? resp.version : (editor.pipelineVersion != null ? editor.pipelineVersion + 1 : '?');
+    editor.dirty = false;
+    await loadPipelines();
+    setNotice('saved as v' + v);
+  } catch (e) {
+    if (e.status === 422 && e.body && e.body.field_errors) applyServerErrors(e.body);
+    else showError(e.message);
+  }
+}
+async function clonePipeline(bind) {
+  if (!editor.config) return;
+  var name = prompt('Name for the new pipeline:', (editor.pipelineName || 'pipeline') + '-copy');
+  if (!name || !name.trim()) return;
+  name = name.trim();
+  try {
+    await api('POST', '/pipelines', {
+      tenant_id: state.tenantId,
+      pipeline_name: name,
+      description: 'Cloned from ' + editor.pipelineName + ' v' + editor.pipelineVersion,
+      pipeline_config: editor.config
+    });
+    if (bind) {
+      await api('PUT', '/pipeline-bindings', { tenant_id: state.tenantId, source_type: state.pipeTab, pipeline_name: name });
+    }
+  } catch (e) {
+    if (e.status === 422 && e.body && e.body.field_errors) { applyServerErrors(e.body); return; }
+    showError(e.message);
+    return;
+  }
+  await loadPipelines();
+  if (bind) await loadBindings();
+  var p = findPipelineByName(name);
+  if (p) initEditor(p);
+  renderPipeArea();
+  setNotice('created "' + name + '"' + (bind ? ' and bound to ' + state.pipeTab : ''));
+}
+// Map a 422 body onto node cards: { error, field_errors: [{node, message}] }
+function applyServerErrors(body) {
+  editor.serverErrors = {};
+  (body.field_errors || []).forEach(function(fe) {
+    var n = fe.node || '_global';
+    (editor.serverErrors[n] = editor.serverErrors[n] || []).push(fe.message || 'invalid');
+  });
+  showError(body.error || 'Pipeline validation failed (422)');
+  validateEditor();
+  var chains = document.getElementById('pipe-chains');
+  if (chains) chains.innerHTML = chainsHtml();
+  var pe = document.getElementById('panel-errors');
+  if (pe && editor.selectedNode) pe.innerHTML = panelErrorsHtml(editor.selectedNode);
+}
+async function setDefaultPipeline() {
+  if (!editor.pipelineId) return;
+  if (!confirmDiscard()) return;
+  try {
+    await api('POST', '/pipelines/' + encodeURIComponent(editor.pipelineId) + '/default');
+    loadPipelines();
+  } catch (e) { showError(e.message); }
+}
+
+// ── Module Registry: read-only strategy module list ──
+function renderModuleRegistry() {
+  var el = document.getElementById('strategy-modules');
+  if (!el) return;
+  if (!state.catalog) {
+    el.innerHTML = '<div class="empty">Capability catalog unavailable.</div>';
+    return;
+  }
+  var nodes = state.catalog.nodes || {};
+  var chains = state.catalog.chains || {};
+  var rows = '';
+  ['ingestion', 'query'].forEach(function(chain) {
+    (chains[chain] || []).forEach(function(nid) {
+      var node = nodes[nid] || {};
+      if (node.kind !== 'strategy') return;
+      (node.strategies || []).forEach(function(s) {
+        var params = Object.keys(s.params_schema || {}).join(', ') || '—';
+        rows += '<tr><td>' + esc(chain) + '</td><td>' + esc(node.label || nid) + '</td>' +
+          '<td><b>' + esc(s.id) + '</b>' + (s.label ? ' — ' + esc(s.label) : '') + '</td>' +
+          '<td class="muted">' + esc(params) + '</td></tr>';
+      });
+    });
+  });
+  el.innerHTML = rows
+    ? '<table><thead><tr><th>Chain</th><th>Node</th><th>Strategy</th><th>Parameters</th></tr></thead><tbody>' + rows + '</tbody></table>'
+    : '<div class="empty">No strategy modules in the catalog.</div>';
+}
+
+// ── Models ──
+async function loadModels() {
+  try {
+    var data = await api('GET', '/models?tenant_id=' + tenant());
+    var items = data.items || data || [];
+    var tbody = document.getElementById('models-body');
+    if (!items.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">No models registered.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = items.map(function(m) {
+      return '<tr>' +
+        '<td>' + esc(m.model_name) + '</td>' +
+        '<td>' + esc(m.model_type) + '</td>' +
+        '<td>' + esc(m.provider) + '</td>' +
+        '<td>' + esc(m.model_id) + '</td>' +
+        '<td>' + (m.is_active ? '<span class="badge green">active</span>' : '<span class="badge gray">inactive</span>') + '</td>' +
+        '<td>' + esc(m.cost_per_1k != null ? m.cost_per_1k : '—') + '</td>' +
+        '</tr>';
+    }).join('');
+  } catch (e) { showError(e.message); }
+}
+async function addModel() {
+  var config = {};
+  var cfgText = document.getElementById('m-config').value.trim();
+  if (cfgText) {
+    try { config = JSON.parse(cfgText); }
+    catch (e) { showError('Invalid JSON in config: ' + e.message); return; }
+  }
+  try {
+    await api('POST', '/models', {
+      tenant_id: state.tenantId,
+      model_name: document.getElementById('m-name').value.trim(),
+      model_type: document.getElementById('m-type').value,
+      provider: document.getElementById('m-provider').value.trim(),
+      model_id: document.getElementById('m-model-id').value.trim(),
+      config: config,
+      cost_per_1k: parseFloat(document.getElementById('m-cost').value) || 0
+    });
+    loadModels();
+  } catch (e) { showError(e.message); }
+}
+
+// ── Auth ──
+function realmRoles() {
+  var t = keycloak.tokenParsed || {};
+  var ra = t.realm_access || {};
+  return ra.roles || [];
+}
+function hasAdminRole() {
+  var roles = realmRoles();
+  return roles.indexOf('rag-admin') >= 0 || roles.indexOf('rag-platform-admin') >= 0;
+}
+function showDenied() {
+  var t = keycloak.tokenParsed || {};
+  document.getElementById('denied-user').textContent =
+    'Signed in as ' + (t.name || t.preferred_username || 'unknown') + (t.email ? ' (' + t.email + ')' : '');
+  document.getElementById('denied-roles').textContent = realmRoles().join(', ') || '(none)';
+  document.getElementById('denied-overlay').classList.add('show');
+}
+function doLogout() {
+  keycloak.logout({ redirectUri: window.location.origin + '/admin.html' });
+}
+function showAuthenticated() {
+  var t = keycloak.tokenParsed || {};
+  var name = t.name || t.preferred_username || 'unknown';
+  document.getElementById('user-name').textContent = name + (t.email ? ' · ' + t.email : '');
+
+  state.tenantClaim = t.tenant_id || null;
+  state.tenantId = TENANT_MAP[state.tenantClaim] || null;
+  var display = document.getElementById('tenant-display');
+  if (state.tenantId) {
+    display.textContent = state.tenantClaim + ' → ' + state.tenantId;
+    loadAll();
+  } else {
+    display.textContent = state.tenantClaim ? (state.tenantClaim + ' (unmapped)') : '(no tenant_id claim)';
+    showError('Cannot resolve a tenant UUID from your token tenant_id claim: ' + (state.tenantClaim || '(missing)'));
+  }
+}
+
+keycloak.onTokenExpired = function() {
+  keycloak.updateToken(30).catch(function() {
+    keycloak.login();
+  });
+};
+
+// ── Init ──
+// Any edit inside the source form invalidates a previous successful test.
+document.getElementById('source-form').addEventListener('input', markTestStale);
+keycloak.init({
+  onLoad: 'login-required',
+  checkLoginIframe: false,
+  silentCheckSsoRedirectUri: window.location.origin + '/silent-check-sso.html'
+}).then(function(authenticated) {
+  if (!authenticated) {
+    keycloak.login();
+    return;
+  }
+  if (!hasAdminRole()) {
+    showDenied();   // no API calls are made without the admin role
+    return;
+  }
+  showAuthenticated();
+}).catch(function(e) {
+  showError('SSO unavailable or initialization failed: ' + (e && e.error ? e.error : e));
+});
+</script>
+</body>
+</html>

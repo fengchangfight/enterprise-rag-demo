@@ -107,6 +107,10 @@ class RAGPipeline:
         start_time = time.perf_counter()
         guard_report = GuardReport(input_result=self.input_guard.check(req.query))
         user_id = getattr(req, "user_id", "anonymous")
+        # Groups for ACL filtering: explicit QueryRequest.user_groups wins over
+        # the X-User-Groups header carried in the request context. POC only —
+        # production should source groups from Keycloak JWT claims.
+        user_groups = req.user_groups or ctx.user_groups or None
         tenant_id_str = str(req.tenant_id)
         is_error = False
 
@@ -172,7 +176,7 @@ class RAGPipeline:
                 logger.warning("Qdrant circuit breaker OPEN — returning empty retrieval")
 
             # ── Step 3: ACL Filter ──
-            authorized = await self.acl.filter_chunks(user_id, chunks)
+            authorized = await self.acl.filter_chunks(user_id, chunks, user_groups=user_groups)
             acl_denied = len(chunks) - len(authorized)
 
             if not authorized:
@@ -333,7 +337,11 @@ class RAGPipeline:
         pipeline_params = req.params if hasattr(req, "params") and req.params else {}
         chunks = await self._retrieve(rewritten, req.tenant_id, req.filters, pipeline_params)
         user_id = getattr(req, "user_id", "anonymous")
-        return await self.acl.filter_chunks(user_id, chunks)
+        # Same group resolution as execute(): request field > X-User-Groups header
+        # (POC; production should use Keycloak JWT claims).
+        ctx = get_context()
+        user_groups = req.user_groups or (ctx.user_groups if ctx else None) or None
+        return await self.acl.filter_chunks(user_id, chunks, user_groups=user_groups)
 
     async def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
         return await self._rerank(query, chunks) if RERANKER_ENABLED else sorted(chunks, key=lambda c: c.score, reverse=True)[:5]

@@ -1,9 +1,0 @@
-FROM python:3.11-slim
-
-RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple httpx
-
-COPY seed_acl.py /app/seed_acl.py
-
-WORKDIR /app
-
-ENTRYPOINT ["python", "/app/seed_acl.py"]

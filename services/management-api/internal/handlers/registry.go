@@ -2,74 +2,234 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/ragpipeline/management-api/internal/store"
 )
+
+// Handler holds dependencies for the registry endpoints backed by Postgres.
+type Handler struct {
+	st *store.Store
+}
+
+func New(st *store.Store) *Handler {
+	return &Handler{st: st}
+}
+
+func isUniqueViolation(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.Code == "23505"
+}
 
 // --- Model Registry ---
 
-func ListModels(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
-	_ = tenantID
-	c.JSON(http.StatusOK, gin.H{
-		"items": []gin.H{},
-		"total": 0,
-	})
+type modelItem struct {
+	ID        uuid.UUID       `json:"id"`
+	TenantID  uuid.UUID       `json:"tenant_id"`
+	ModelName string          `json:"model_name"`
+	ModelType string          `json:"model_type"`
+	Provider  string          `json:"provider"`
+	ModelID   string          `json:"model_id"`
+	Config    json.RawMessage `json:"config"`
+	CostPer1K *float64        `json:"cost_per_1k"`
+	IsActive  bool            `json:"is_active"`
+	CreatedAt time.Time       `json:"created_at"`
 }
 
-func CreateModel(c *gin.Context) {
+const modelColumns = `id, tenant_id, model_name, model_type, provider, model_id,
+	config, cost_per_1k::float8, is_active, created_at`
+
+func scanModel(row pgx.Row) (modelItem, error) {
+	var m modelItem
+	err := row.Scan(&m.ID, &m.TenantID, &m.ModelName, &m.ModelType, &m.Provider,
+		&m.ModelID, &m.Config, &m.CostPer1K, &m.IsActive, &m.CreatedAt)
+	return m, err
+}
+
+func (h *Handler) ListModels(c *gin.Context) {
+	tenantID := c.Query("tenant_id")
+	if tenantID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id is required"})
+		return
+	}
+
+	rows, err := h.st.Pool.Query(c.Request.Context(),
+		`SELECT `+modelColumns+` FROM model_registry
+		 WHERE tenant_id = $1 AND is_active
+		 ORDER BY created_at`, tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := make([]modelItem, 0)
+	for rows.Next() {
+		m, err := scanModel(rows)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		items = append(items, m)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) CreateModel(c *gin.Context) {
 	var req struct {
-		TenantID   uuid.UUID       `json:"tenant_id"`
-		ModelName  string          `json:"model_name"`
-		ModelType  string          `json:"model_type"`
-		Provider   string          `json:"provider"`
-		ModelID    string          `json:"model_id"`
-		Config     json.RawMessage `json:"config"`
-		CostPer1K  float64         `json:"cost_per_1k"`
+		TenantID  uuid.UUID       `json:"tenant_id"`
+		ModelName string          `json:"model_name"`
+		ModelType string          `json:"model_type"`
+		Provider  string          `json:"provider"`
+		ModelID   string          `json:"model_id"`
+		Config    json.RawMessage `json:"config"`
+		CostPer1K *float64        `json:"cost_per_1k"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	if len(req.Config) == 0 {
+		req.Config = json.RawMessage("{}")
+	}
+
+	m, err := scanModel(h.st.Pool.QueryRow(c.Request.Context(),
+		`INSERT INTO model_registry (tenant_id, model_name, model_type, provider, model_id, config, cost_per_1k)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7)
+		 RETURNING `+modelColumns,
+		req.TenantID, req.ModelName, req.ModelType, req.Provider, req.ModelID,
+		req.Config, req.CostPer1K))
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "model with this name already exists for tenant"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, m)
+}
+
+func (h *Handler) GetModel(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid model id"})
+		return
+	}
+
+	m, err := scanModel(h.st.Pool.QueryRow(c.Request.Context(),
+		`SELECT `+modelColumns+` FROM model_registry WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "model not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, m)
+}
+
+func (h *Handler) UpdateModel(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid model id"})
+		return
+	}
+
+	var req struct {
+		ModelName *string          `json:"model_name"`
+		ModelType *string          `json:"model_type"`
+		Provider  *string          `json:"provider"`
+		ModelID   *string          `json:"model_id"`
+		Config    *json.RawMessage `json:"config"`
+		CostPer1K *float64         `json:"cost_per_1k"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
 
-	modelID := uuid.New()
-	c.JSON(http.StatusCreated, gin.H{
-		"id":          modelID,
-		"tenant_id":   req.TenantID,
-		"model_name":  req.ModelName,
-		"model_type":  req.ModelType,
-		"provider":    req.Provider,
-		"model_id":    req.ModelID,
-		"is_active":   true,
-	})
+	m, err := scanModel(h.st.Pool.QueryRow(c.Request.Context(),
+		`UPDATE model_registry SET
+			model_name = COALESCE($2, model_name),
+			model_type = COALESCE($3, model_type),
+			provider   = COALESCE($4, provider),
+			model_id   = COALESCE($5, model_id),
+			config     = COALESCE($6, config),
+			cost_per_1k = COALESCE($7, cost_per_1k)
+		 WHERE id = $1
+		 RETURNING `+modelColumns,
+		id, req.ModelName, req.ModelType, req.Provider, req.ModelID, req.Config, req.CostPer1K))
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "model not found"})
+		return
+	}
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "model with this name already exists for tenant"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, m)
 }
 
-func GetModel(c *gin.Context) {
-	id := c.Param("id")
-	c.JSON(http.StatusOK, gin.H{"id": id, "model_name": "deepseek-small"})
+func (h *Handler) DeactivateModel(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid model id"})
+		return
+	}
+
+	var deactivated uuid.UUID
+	err = h.st.Pool.QueryRow(c.Request.Context(),
+		`UPDATE model_registry SET is_active = false WHERE id = $1 RETURNING id`, id).
+		Scan(&deactivated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "model not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"id": deactivated, "is_active": false})
 }
 
-func UpdateModel(c *gin.Context) {
-	id := c.Param("id")
-	c.JSON(http.StatusOK, gin.H{"id": id, "status": "updated"})
-}
+// --- Prompt Registry (List backed by PG; the rest are stubs, unchanged) ---
 
-func DeactivateModel(c *gin.Context) {
-	id := c.Param("id")
-	c.JSON(http.StatusOK, gin.H{"id": id, "is_active": false})
-}
-
-// --- Prompt Registry ---
-
-func ListPrompts(c *gin.Context) {
+// ListPrompts returns the latest active version of each prompt of the tenant.
+func (h *Handler) ListPrompts(c *gin.Context) {
 	tenantID := c.Query("tenant_id")
-	_ = tenantID
-	c.JSON(http.StatusOK, gin.H{
-		"items": []gin.H{},
-		"total": 0,
-	})
+	if tenantID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id is required"})
+		return
+	}
+
+	items, err := h.st.ListPrompts(c.Request.Context(), tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
 }
 
 func CreatePrompt(c *gin.Context) {
@@ -99,7 +259,7 @@ func GetPrompt(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"id":          id,
 		"prompt_name": "default-rag-system",
-		"version":      1,
+		"version":     1,
 	})
 }
 
@@ -118,20 +278,165 @@ func ListPromptVersions(c *gin.Context) {
 
 // --- Pipeline Registry ---
 
-func ListPipelines(c *gin.Context) {
-	tenantID := c.Query("tenant_id")
-	_ = tenantID
-	c.JSON(http.StatusOK, gin.H{
-		"items": []gin.H{},
-		"total": 0,
-	})
+type pipelineItem struct {
+	ID             uuid.UUID       `json:"id"`
+	TenantID       uuid.UUID       `json:"tenant_id"`
+	PipelineName   string          `json:"pipeline_name"`
+	Description    *string         `json:"description"`
+	PipelineConfig json.RawMessage `json:"pipeline_config"`
+	Version        int             `json:"version"`
+	IsDefault      bool            `json:"is_default"`
+	IsActive       bool            `json:"is_active"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
-func CreatePipeline(c *gin.Context) {
+const pipelineColumns = `id, tenant_id, pipeline_name, description, pipeline_config,
+	version, is_default, is_active, created_at, updated_at`
+
+func scanPipeline(row pgx.Row) (pipelineItem, error) {
+	var p pipelineItem
+	err := row.Scan(&p.ID, &p.TenantID, &p.PipelineName, &p.Description,
+		&p.PipelineConfig, &p.Version, &p.IsDefault, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+	return p, err
+}
+
+func (h *Handler) ListPipelines(c *gin.Context) {
+	tenantID := c.Query("tenant_id")
+	if tenantID == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id is required"})
+		return
+	}
+
+	// Only the latest version of each pipeline_name.
+	rows, err := h.st.Pool.Query(c.Request.Context(),
+		`SELECT DISTINCT ON (pipeline_name) `+pipelineColumns+`
+		 FROM pipeline_registry
+		 WHERE tenant_id = $1 AND is_active
+		 ORDER BY pipeline_name, version DESC`, tenantID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer rows.Close()
+
+	items := make([]pipelineItem, 0)
+	for rows.Next() {
+		p, err := scanPipeline(rows)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		items = append(items, p)
+	}
+	if err := rows.Err(); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+}
+
+func (h *Handler) CreatePipeline(c *gin.Context) {
 	var req struct {
 		TenantID       uuid.UUID       `json:"tenant_id"`
 		PipelineName   string          `json:"pipeline_name"`
-		Description    string          `json:"description"`
+		Description    *string         `json:"description"`
+		PipelineConfig json.RawMessage `json:"pipeline_config"`
+		IsDefault      bool            `json:"is_default"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	if len(req.PipelineConfig) == 0 {
+		req.PipelineConfig = json.RawMessage("{}")
+	}
+
+	ctx := c.Request.Context()
+	var cfgMap map[string]any
+	if err := json.Unmarshal(req.PipelineConfig, &cfgMap); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "pipeline_config must be a JSON object"})
+		return
+	}
+	if ferrs := validatePipelineConfig(h.st, ctx, req.TenantID, cfgMap); len(ferrs) > 0 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error":        "pipeline_config validation failed",
+			"field_errors": ferrs,
+		})
+		return
+	}
+
+	tx, err := h.st.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if req.IsDefault {
+		if _, err := tx.Exec(ctx,
+			`UPDATE pipeline_registry SET is_default = false, updated_at = now()
+			 WHERE tenant_id = $1 AND is_default`, req.TenantID); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	p, err := scanPipeline(tx.QueryRow(ctx,
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default)
+		 VALUES ($1, $2, $3, $4, 1, $5)
+		 RETURNING `+pipelineColumns,
+		req.TenantID, req.PipelineName, req.Description, req.PipelineConfig, req.IsDefault))
+	if isUniqueViolation(err) {
+		c.JSON(http.StatusConflict, gin.H{"error": "pipeline with this name already exists for tenant"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusCreated, p)
+}
+
+func (h *Handler) GetPipeline(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pipeline id"})
+		return
+	}
+
+	p, err := scanPipeline(h.st.Pool.QueryRow(c.Request.Context(),
+		`SELECT `+pipelineColumns+` FROM pipeline_registry WHERE id = $1`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, p)
+}
+
+// UpdatePipeline is versioned: the old row is left untouched and a new row
+// with version+1 is inserted for the same tenant_id + pipeline_name.
+func (h *Handler) UpdatePipeline(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pipeline id"})
+		return
+	}
+
+	var req struct {
+		Description    *string         `json:"description"`
 		PipelineConfig json.RawMessage `json:"pipeline_config"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -139,31 +444,115 @@ func CreatePipeline(c *gin.Context) {
 		return
 	}
 
-	pipelineID := uuid.New()
-	c.JSON(http.StatusCreated, gin.H{
-		"id":            pipelineID,
-		"tenant_id":     req.TenantID,
-		"pipeline_name": req.PipelineName,
-		"version":       1,
-	})
+	ctx := c.Request.Context()
+	tx, err := h.st.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	old, err := scanPipeline(tx.QueryRow(ctx,
+		`SELECT `+pipelineColumns+` FROM pipeline_registry WHERE id = $1 FOR UPDATE`, id))
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	description := old.Description
+	if req.Description != nil {
+		description = req.Description
+	}
+	config := old.PipelineConfig
+	if len(req.PipelineConfig) != 0 {
+		config = req.PipelineConfig
+	}
+
+	var cfgMap map[string]any
+	if err := json.Unmarshal(config, &cfgMap); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "pipeline_config must be a JSON object"})
+		return
+	}
+	if ferrs := validatePipelineConfig(h.st, ctx, old.TenantID, cfgMap); len(ferrs) > 0 {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error":        "pipeline_config validation failed",
+			"field_errors": ferrs,
+		})
+		return
+	}
+
+	p, err := scanPipeline(tx.QueryRow(ctx,
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default)
+		 VALUES ($1, $2, $3, $4,
+			(SELECT COALESCE(MAX(version), 0) + 1 FROM pipeline_registry
+			 WHERE tenant_id = $1 AND pipeline_name = $2::varchar),
+			$5)
+		 RETURNING `+pipelineColumns,
+		old.TenantID, old.PipelineName, description, config, old.IsDefault))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, p)
 }
 
-func GetPipeline(c *gin.Context) {
-	id := c.Param("id")
-	c.JSON(http.StatusOK, gin.H{
-		"id":            id,
-		"pipeline_name": "default-pipeline",
-		"version":        1,
-	})
-}
+// SetDefaultPipeline clears is_default on all pipelines of the tenant and
+// sets it on the target, in one transaction.
+func (h *Handler) SetDefaultPipeline(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pipeline id"})
+		return
+	}
 
-func UpdatePipeline(c *gin.Context) {
-	id := c.Param("id")
-	c.JSON(http.StatusOK, gin.H{"id": id, "version": 2, "status": "updated"})
-}
+	ctx := c.Request.Context()
+	tx, err := h.st.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(ctx)
 
-func SetDefaultPipeline(c *gin.Context) {
-	id := c.Param("id")
+	var tenantID uuid.UUID
+	err = tx.QueryRow(ctx,
+		`SELECT tenant_id FROM pipeline_registry WHERE id = $1`, id).Scan(&tenantID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if _, err := tx.Exec(ctx,
+		`UPDATE pipeline_registry SET is_default = false, updated_at = now()
+		 WHERE tenant_id = $1 AND is_default`, tenantID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if _, err := tx.Exec(ctx,
+		`UPDATE pipeline_registry SET is_default = true, updated_at = now()
+		 WHERE id = $1`, id); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"pipeline_id": id,
 		"is_default":  true,
@@ -171,7 +560,7 @@ func SetDefaultPipeline(c *gin.Context) {
 	})
 }
 
-// --- Evaluation ---
+// --- Evaluation (stub, unchanged) ---
 
 func TriggerEval(c *gin.Context) {
 	var req struct {
@@ -189,7 +578,7 @@ func TriggerEval(c *gin.Context) {
 	c.JSON(http.StatusAccepted, gin.H{
 		"eval_run_id":  runID,
 		"status":       "queued",
-		"dataset_size":  50,
+		"dataset_size": 50,
 		"created_at":   "2026-07-24T00:00:00Z",
 	})
 }

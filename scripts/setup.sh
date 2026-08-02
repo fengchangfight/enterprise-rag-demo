@@ -32,7 +32,7 @@ echo "  Directories ready"
 # 4. Pull base images
 echo "[4/6] Pulling Docker images (this may take a few minutes)..."
 cd "$ROOT_DIR"
-docker compose -f infrastructure/docker-compose.yml pull --ignore-buildable postgres redpanda qdrant minio keycloak openfga litellm ollama traefik prometheus grafana jaeger presidio-analyzer presidio-anonymizer
+docker compose -f infrastructure/docker-compose.yml pull --ignore-buildable postgres redpanda qdrant minio keycloak litellm ollama traefik prometheus grafana jaeger presidio-analyzer presidio-anonymizer
 echo "  Base images pulled"
 
 # 5. Build custom services
