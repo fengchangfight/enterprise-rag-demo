@@ -523,11 +523,20 @@ services:
       MINIO_ENDPOINT: minio:9000
       MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
       MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-changeme_minio_2024}
+      UNSTRUCTURED_URL: http://unstructured:8000
+      PRESIDIO_ANALYZER_URL: http://presidio-analyzer:3000
+      PRESIDIO_ANONYMIZER_URL: http://presidio-anonymizer:3000
     depends_on:
       redpanda:
         condition: service_healthy
       postgres:
         condition: service_healthy
+      unstructured:
+        condition: service_started
+      presidio-analyzer:
+        condition: service_started
+      presidio-anonymizer:
+        condition: service_started
     deploy:
       resources:
         limits:

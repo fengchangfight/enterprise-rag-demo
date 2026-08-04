@@ -29,7 +29,7 @@ POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://ragadmin:changeme_rag_202
 INPUT_TOPIC = "chunked.text"
 OUTPUT_TOPIC = "embeddings.events"
 GROUP_ID = "embedding-group"
-ZERO_FILL_DIMS = 384  # placeholder vector size for failed batches; indexer skips all-zero vectors
+ZERO_FILL_DIMS = 1024  # placeholder vector size for failed batches; indexer skips all-zero vectors
 
 
 def parse_jsonb(value) -> dict | list:

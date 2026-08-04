@@ -140,6 +140,13 @@ async def main():
 
         logger.info("Indexing doc_id=%s chunks=%d tenant=%s", doc_id, len(chunk_refs), tenant_id)
 
+        # ── Load document source_type (not carried in the ref-only event chain) ──
+        async with pg.acquire() as conn:
+            doc_row = await conn.fetchrow(
+                "SELECT source_type FROM documents WHERE id = $1", uuid.UUID(doc_id)
+            )
+        source_type = doc_row["source_type"] if doc_row else "unknown"
+
         # ── Load authoritative chunk data (content + embedding) from PostgreSQL ──
         chunk_ids = [uuid.UUID(c["chunk_id"]) for c in chunk_refs]
         async with pg.acquire() as conn:
