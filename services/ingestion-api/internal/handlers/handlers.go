@@ -111,6 +111,17 @@ func truncateError(msg string, max int) string {
 	return msg
 }
 
+// authUsername returns the caller identity set by the auth middleware
+// ("anonymous" when auth is disabled), or "unknown" when unset.
+func authUsername(c *gin.Context) string {
+	if v, ok := c.Get("auth_username"); ok {
+		if s, ok := v.(string); ok && s != "" {
+			return s
+		}
+	}
+	return "unknown"
+}
+
 // --- Data Sources ---
 
 func (h *Handler) CreateDataSource(c *gin.Context) {
@@ -367,6 +378,24 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 		sourceType = ds.SourceType
 		sourceConfig = jobs.SourceConfigSnapshot(ds.ID.String(), ds.Name, ds.Config)
 		sourceKey = "source:" + ds.ID.String()
+
+		// DB-level dedup: the runner's in-memory lock is released once the
+		// crawl finishes publishing to the MQ, but the job stays running until
+		// everything is indexed — and the lock is lost on restart. Refuse a
+		// second trigger while a queued/running job references this source.
+		active, err := h.store.FindActiveJobForSource(ctx, req.TenantID, ds.ID)
+		if err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+		if active != nil {
+			c.JSON(http.StatusConflict, gin.H{
+				"error":             "source already has an active crawl job",
+				"active_job_id":     active.ID,
+				"active_job_status": active.Status,
+			})
+			return
+		}
 	} else {
 		if req.SourceType == "" {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "source_id or source_type is required"})
@@ -382,7 +411,7 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 		return
 	}
 
-	job, err := h.store.CreateJob(ctx, req.TenantID, sourceType, sourceConfig)
+	job, err := h.store.CreateJob(ctx, req.TenantID, sourceType, sourceConfig, authUsername(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -416,6 +445,32 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 			"status": "/api/v1/ingest/" + job.ID.String() + "/status",
 		},
 	})
+}
+
+// ListIngestionJobs lists ingestion jobs for a tenant, newest first.
+func (h *Handler) ListIngestionJobs(c *gin.Context) {
+	tenantID, err := uuid.Parse(c.Query("tenant_id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "tenant_id query parameter is required and must be a UUID"})
+		return
+	}
+	limit := 0
+	if v := c.Query("limit"); v != "" {
+		if _, err := fmt.Sscanf(v, "%d", &limit); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid limit"})
+			return
+		}
+	}
+
+	items, total, err := h.store.ListJobs(c.Request.Context(), tenantID, limit)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	for i := range items {
+		items[i].SourceConfig = maskConfig(items[i].SourceConfig)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": total})
 }
 
 func (h *Handler) GetIngestionStatus(c *gin.Context) {

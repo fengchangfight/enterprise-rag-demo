@@ -85,6 +85,7 @@ func main() {
 		v1.DELETE("/sources/:id", h.DeleteDataSource)
 
 		v1.POST("/ingest", h.TriggerIngestion)
+		v1.GET("/ingest", h.ListIngestionJobs)
 		v1.GET("/ingest/:jobId/status", h.GetIngestionStatus)
 
 		v1.GET("/documents", h.ListDocuments)

@@ -266,6 +266,7 @@ services:
     <<: *common
     image: mcr.microsoft.com/presidio-analyzer:latest
     container_name: rag-presidio-analyzer
+    # 640M: 384M was OOM-killed (137) under windowed analyze load from full crawls
     ports:
       - "6017:3000"
     healthcheck:
@@ -277,7 +278,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 384M
+          memory: 640M
     logging: *logging
 
   presidio-anonymizer:
@@ -490,7 +491,7 @@ services:
     container_name: rag-embedding-service
     environment:
       ZHIPU_API_KEY: ${ZHIPU_API_KEY}
-      ZHIPU_EMBEDDING_MODEL: embedding-2
+      ZHIPU_MODEL: ${ZHIPU_EMBEDDING_MODEL:-embedding-2}
       EMBEDDING_BATCH_SIZE: ${EMBEDDING_BATCH_SIZE:-32}
       JAEGER_ENDPOINT: http://jaeger:4317
     labels:
@@ -666,15 +667,15 @@ services:
           memory: 16M
 
   # ============================================================
-  # DOCUMENT PARSING (Unstructured.io — PDF, DOCX, etc.)
+  # DOCUMENT PARSING (slim — PyMuPDF + python-docx + python-pptx, ~200 MB)
+  # Drop-in replacement for Unstructured.io API (was ~15 GB).
   # ============================================================
 
   unstructured:
     <<: *common
-    # NOTE: must be the -api image (serves POST /general/v0/general on :8000).
-    # The plain `unstructured` library image defaults to /bin/bash and exits
-    # immediately, causing a restart loop.
-    image: downloads.unstructured.io/unstructured-io/unstructured-api:latest
+    build:
+      context: ../services/doc-parser
+      dockerfile: Dockerfile
     container_name: rag-unstructured
     ports:
       - "6025:8000"

@@ -144,7 +144,7 @@ details.json-details .json-view{margin-top:8px}
   <div class="card">
     <div class="toolbar" style="justify-content:space-between">
       <button class="btn secondary sm" onclick="loadSources()">Refresh</button>
-      <button class="btn sm" onclick="toggleSourceForm()">+ Add Nextcloud source</button>
+      <button class="btn sm" onclick="toggleSourceForm()">+ Add source</button>
     </div>
     <table>
       <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Pipeline override</th><th>Last run</th><th>Actions</th></tr></thead>
@@ -152,9 +152,17 @@ details.json-details .json-view{margin-top:8px}
     </table>
 
     <!-- Collapsible add/edit form — one form serves both modes (see sourceForm state) -->
-    <div id="source-form">
-      <div class="section-title" style="margin:0 0 14px;padding:0" id="source-form-title">Add Nextcloud source</div>
+    <div id="source-form" style="display:none">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 14px">
+        <div class="section-title" style="margin:0;padding:0" id="source-form-title">Add source</div>
+        <button class="btn secondary sm" onclick="closeSourceForm()">Collapse ×</button>
+      </div>
       <div class="form-grid">
+        <div class="field"><label>Type</label><select id="nc-type">
+          <option value="nextcloud">Nextcloud (WebDAV)</option>
+          <option value="outline" disabled>Outline wiki (coming soon)</option>
+        </select></div>
+        <!-- Config fields below are Nextcloud-specific; future source types (e.g. Outline) get their own fieldset here -->
         <div class="field"><label>Name</label><input id="nc-name">
           <div class="field-error" id="nc-name-error">A source with this name already exists</div>
         </div>
@@ -181,7 +189,7 @@ details.json-details .json-view{margin-top:8px}
   <!-- ── Ingestion Jobs ── -->
   <div class="section-title">Ingestion Jobs</div>
   <div class="muted" style="margin:0 0 10px;padding-left:4px;font-size:12px">Per-document status: query via Adminer (http://localhost:6024, server=postgres, db=ragpipeline) — tables documents / chunks / ingestion_jobs.</div>
-  <div id="jobs-list"><div class="card empty">No jobs triggered in this session.</div></div>
+  <div id="jobs-list"><div class="card empty">Loading…</div></div>
 
   <!-- ── Pipelines (visual stage editor) ── -->
   <div class="section-title">Pipelines</div>
@@ -255,11 +263,14 @@ let state = {
   tenantClaim: null,   // raw tenant_id claim from the token, e.g. "tenant-acmecorp"
   tenantId: null,      // mapped tenant UUID used in API calls
   sources: [],
+  sourcesLoaded: false, // true once the sources fetch finished (guards renderSources empty-state)
   pipelines: [],
   catalog: null,       // GET /modules/catalog response (null while unavailable)
   bindings: {},        // source_type -> { source_type, pipeline_name, instance_count }
   pipeTab: 'default',  // 'default' or a source type
-  jobs: {}   // jobId -> { status data, timer }
+  jobs: {},        // jobId -> { status data, timer }; filled from GET /ingest on load
+  jobsLoaded: false, // true once the job history fetch finished (drives empty-state text)
+  jobsExpanded: false // false = show active jobs + latest 5 finished; true = show all
 };
 
 // Visual pipeline editor state. `config` is a deep clone of the loaded
@@ -350,6 +361,7 @@ function loadAll() {
   loadModels();
   loadCatalog();
   loadBindings();
+  loadJobs();
 }
 
 // ── Data Sources ──
@@ -357,21 +369,45 @@ async function loadSources() {
   try {
     var data = await api('GET', '/sources?tenant_id=' + tenant());
     state.sources = data.items || data || [];
+    state.sourcesLoaded = true;
     renderSources();
   } catch (e) { showError(e.message); }
+}
+// Source ids with a queued/running crawl job, derived from state.jobs.
+// source_config may arrive as an object or as a JSON string — handle both.
+function runningSourceIds() {
+  var ids = {};
+  Object.keys(state.jobs).forEach(function(jobId) {
+    var d = state.jobs[jobId].data || {};
+    if (d.status !== 'queued' && d.status !== 'running') return;
+    var cfg = d.source_config;
+    if (typeof cfg === 'string') {
+      try { cfg = JSON.parse(cfg); } catch (e) { cfg = null; }
+    }
+    var sid = cfg && cfg.source_id;
+    if (sid) ids[sid] = true;
+  });
+  return ids;
 }
 function renderSources() {
   var tbody = document.getElementById('sources-body');
   if (!state.sources.length) {
-    tbody.innerHTML = '<tr><td colspan="6" class="empty">No sources registered.</td></tr>';
+    if (state.sourcesLoaded) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">No sources registered.</td></tr>';
+    }
     return;
   }
+  var running = runningSourceIds();
   tbody.innerHTML = state.sources.map(function(s) {
     var st = (s.status || 'unknown').toLowerCase();
     var cls = st === 'active' || st === 'ok' ? 'green' : (st === 'error' || st === 'failed' ? 'red' : 'gray');
     var cfg = s.config || {};
     var pipeline = cfg.pipeline_name ? '<span class="badge purple">' + esc(cfg.pipeline_name) + '</span>' : '<span class="muted">type binding</span>';
     var sid = s.id || s.source_id;  // backend returns source_id; keep s.id for forward compat
+    var busy = !!running[sid];
+    var crawlBtn = busy
+      ? '<button class="btn sm" disabled title="A crawl job is already running for this source">Running…</button> '
+      : '<button class="btn sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this)">Crawl</button> ';
     return '<tr>' +
       '<td>' + esc(s.name) + '</td>' +
       '<td>' + esc(s.source_type) + '</td>' +
@@ -379,7 +415,7 @@ function renderSources() {
       '<td>' + pipeline + '</td>' +
       '<td>' + fmtTime(s.last_run_at) + '</td>' +
       '<td style="white-space:nowrap">' +
-        '<button class="btn sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this)">Crawl</button> ' +
+        crawlBtn +
         '<button class="btn secondary sm" onclick="editSource(\'' + esc(sid) + '\')">Edit</button> ' +
         '<button class="btn danger sm" onclick="deleteSource(\'' + esc(sid) + '\')">Delete</button></td>' +
       '</tr>';
@@ -400,7 +436,20 @@ async function triggerCrawl(sourceId, btn) {
       mode: 'full'
     });
     addJob(job.ingestion_job_id);
-  } catch (e) { showError(e.message); }
+    // Seed the placeholder job entry with the source id so the button
+    // disables immediately, before the first poll returns source_config.
+    if (job.ingestion_job_id && state.jobs[job.ingestion_job_id]) {
+      state.jobs[job.ingestion_job_id].data.source_config = { source_id: sourceId };
+    }
+    renderSources();
+  } catch (e) {
+    var msg = (e.body && e.body.error) || e.message;
+    if (e.body && e.body.active_job_id) {
+      msg += ' (active job ' + e.body.active_job_id + ', status ' + (e.body.active_job_status || 'unknown') + ')';
+    }
+    showError(msg);
+    renderSources();  // refresh button state (another job may be running)
+  }
   btn.disabled = false;
 }
 
@@ -433,7 +482,10 @@ function resetSourceForm(mode, source) {
   sourceForm.testPassed = false;
   var cfg = (source && source.config) || {};
   document.getElementById('source-form-title').textContent =
-    mode === 'edit' ? 'Edit source: ' + (source.name || '') : 'Add Nextcloud source';
+    mode === 'edit' ? 'Edit source: ' + (source.name || '') : 'Add source';
+  var typeSel = document.getElementById('nc-type');
+  typeSel.value = (source && source.source_type) || 'nextcloud';
+  typeSel.disabled = mode === 'edit';  // source_type is immutable after registration
   document.getElementById('nc-name').value = source ? (source.name || '') : 'Nextcloud';
   document.getElementById('nc-base-url').value = source ? (cfg.base_url || '') : 'http://nextcloud:80';
   document.getElementById('nc-username').value = source ? (cfg.username || '') : 'admin';
@@ -450,7 +502,7 @@ function resetSourceForm(mode, source) {
   document.getElementById('nc-cancel-btn').style.display = mode === 'edit' ? '' : 'none';
   document.getElementById('nc-save-btn').textContent = mode === 'edit' ? 'Save changes' : 'Register source';
   updateSaveButton();
-  document.getElementById('source-form').style.display = '';
+  document.getElementById('source-form').style.display = 'block';  // inline 'block' must override the #source-form{display:none} CSS rule — setting '' would leave the form hidden
 }
 function editSource(id) {
   var s = null;
@@ -462,7 +514,13 @@ function editSource(id) {
   document.getElementById('source-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 function cancelEdit() {
-  resetSourceForm('add', null);   // abandon the edit, back to add mode
+  closeSourceForm();   // abandon the edit and collapse the form entirely
+}
+function closeSourceForm() {
+  document.getElementById('source-form').style.display = 'none';
+  sourceForm.mode = 'add';
+  sourceForm.editingId = null;
+  sourceForm.testPassed = false;
 }
 // Any change to the form invalidates a previous successful test (and clears
 // a stale duplicate-name error once the user edits something).
@@ -508,7 +566,7 @@ async function testSourceConnection() {
   updateSaveButton();
   try {
     var res = await api('POST', '/sources/test', {
-      source_type: 'nextcloud',
+      source_type: document.getElementById('nc-type').value,
       config: buildSourceConfig()
     });
     if (res && res.ok) {
@@ -537,7 +595,7 @@ async function saveSource() {
     } else {
       await api('POST', '/sources', {
         tenant_id: state.tenantId,
-        source_type: 'nextcloud',
+        source_type: document.getElementById('nc-type').value,
         name: name,
         config: buildSourceConfig()
       });
@@ -577,10 +635,37 @@ function renderNcPipelineOptions() {
 }
 
 // ── Ingestion Jobs (2s polling) ──
+// History comes from GET /ingest (newest first); queued/running jobs resume polling.
+async function loadJobs() {
+  try {
+    var data = await api('GET', '/ingest?tenant_id=' + tenant() + '&limit=20');
+    var items = (data && data.items) || [];
+    items.forEach(function(j) {
+      var id = j.ingestion_job_id;
+      if (!id || state.jobs[id]) return;
+      state.jobs[id] = { data: j, timer: null };
+    });
+    state.jobsLoaded = true;
+    renderJobs();
+    renderSources();  // reflect queued/running jobs on the Crawl buttons
+    items.forEach(function(j) {
+      var id = j.ingestion_job_id;
+      if (id && (j.status === 'queued' || j.status === 'running')) startJobPolling(id);
+    });
+  } catch (e) {
+    state.jobsLoaded = true;
+    renderJobs();
+    showError(e.message);
+  }
+}
 function addJob(jobId) {
   if (!jobId) { showError('Ingest started but no ingestion_job_id returned.'); return; }
-  state.jobs[jobId] = { data: { status: 'queued' }, timer: null };
+  state.jobs[jobId] = { data: { status: 'queued', created_at: new Date().toISOString() }, timer: null };
   renderJobs();
+  startJobPolling(jobId);
+}
+function startJobPolling(jobId) {
+  if (!state.jobs[jobId] || state.jobs[jobId].timer) return;
   pollJob(jobId);
   state.jobs[jobId].timer = setInterval(function() { pollJob(jobId); }, 2000);
 }
@@ -589,7 +674,8 @@ async function pollJob(jobId) {
     var data = await api('GET', '/ingest/' + encodeURIComponent(jobId) + '/status');
     state.jobs[jobId].data = data;
     renderJobs();
-    if (data.status === 'completed' || data.status === 'failed') {
+    renderSources();  // a terminal state re-enables the source's Crawl button
+    if (data.status === 'completed' || data.status === 'failed' || data.status === 'cancelled') {
       clearInterval(state.jobs[jobId].timer);
       state.jobs[jobId].timer = null;
     }
@@ -599,33 +685,60 @@ async function pollJob(jobId) {
     showError(e.message);
   }
 }
+function renderJobCard(id) {
+  var d = state.jobs[id].data;
+  var st = d.status || 'unknown';
+  var total = d.total_docs || 0;
+  var done = (d.processed_docs || 0) + (d.failed_docs || 0);
+  var pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : (st === 'completed' ? 100 : 0);
+  var cls = st === 'completed' ? 'green' : (st === 'failed' ? 'red' : 'purple');
+  var errLog = '';
+  if (st === 'failed' && d.error_log) {
+    var lines = Array.isArray(d.error_log) ? d.error_log.slice(0, 5) : String(d.error_log).split('\n').slice(0, 5);
+    errLog = '<div class="error-log">' + esc(lines.join('\n')) + '</div>';
+  }
+  return '<div class="job-card">' +
+    '<div class="head"><span class="badge ' + cls + '">' + esc(st) + '</span>' +
+    '<span class="jid">' + esc(id) + '</span>' +
+    '<span class="muted">' + (d.created_by ? 'by ' + esc(d.created_by) + ' · ' : 'by system · ') + 'started ' + fmtTime(d.started_at) + (d.completed_at ? ' · finished ' + fmtTime(d.completed_at) : '') + '</span></div>' +
+    '<div class="progress"><div class="bar" style="width:' + pct + '%"></div></div>' +
+    '<div class="counts">total ' + total + ' · processed ' + (d.processed_docs || 0) + ' · failed ' + (d.failed_docs || 0) + ' (' + pct + '%)</div>' +
+    errLog + '</div>';
+}
+var JOBS_HISTORY_DEFAULT = 5;
+function toggleJobsExpanded(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  state.jobsExpanded = !state.jobsExpanded;
+  renderJobs();
+}
 function renderJobs() {
   var el = document.getElementById('jobs-list');
-  var ids = Object.keys(state.jobs);
+  var ids = Object.keys(state.jobs).sort(function(a, b) {
+    var ta = state.jobs[a].data.created_at || '';
+    var tb = state.jobs[b].data.created_at || '';
+    return ta < tb ? 1 : (ta > tb ? -1 : 0);
+  });
   if (!ids.length) {
-    el.innerHTML = '<div class="card empty">No jobs triggered in this session.</div>';
+    el.innerHTML = '<div class="card empty">' + (state.jobsLoaded ? 'No ingestion jobs yet.' : 'Loading…') + '</div>';
     return;
   }
-  el.innerHTML = ids.map(function(id) {
-    var d = state.jobs[id].data;
-    var st = d.status || 'unknown';
-    var total = d.total_docs || 0;
-    var done = (d.processed_docs || 0) + (d.failed_docs || 0);
-    var pct = total > 0 ? Math.min(100, Math.round(done / total * 100)) : (st === 'completed' ? 100 : 0);
-    var cls = st === 'completed' ? 'green' : (st === 'failed' ? 'red' : 'purple');
-    var errLog = '';
-    if (st === 'failed' && d.error_log) {
-      var lines = Array.isArray(d.error_log) ? d.error_log.slice(0, 5) : String(d.error_log).split('\n').slice(0, 5);
-      errLog = '<div class="error-log">' + esc(lines.join('\n')) + '</div>';
-    }
-    return '<div class="job-card">' +
-      '<div class="head"><span class="badge ' + cls + '">' + esc(st) + '</span>' +
-      '<span class="jid">' + esc(id) + '</span>' +
-      '<span class="muted">started ' + fmtTime(d.started_at) + (d.completed_at ? ' · finished ' + fmtTime(d.completed_at) : '') + '</span></div>' +
-      '<div class="progress"><div class="bar" style="width:' + pct + '%"></div></div>' +
-      '<div class="counts">total ' + total + ' · processed ' + (d.processed_docs || 0) + ' · failed ' + (d.failed_docs || 0) + ' (' + pct + '%)</div>' +
-      errLog + '</div>';
-  }).join('');
+  // Active jobs (queued/running) are always shown; finished history is capped
+  // at JOBS_HISTORY_DEFAULT unless the user expands it — otherwise a long job
+  // history pushes the rest of the page far down.
+  var active = [], finished = [];
+  ids.forEach(function(id) {
+    var st = state.jobs[id].data.status || '';
+    if (st === 'queued' || st === 'running') active.push(id); else finished.push(id);
+  });
+  var shownFinished = state.jobsExpanded ? finished : finished.slice(0, JOBS_HISTORY_DEFAULT);
+  var html = active.concat(shownFinished).map(renderJobCard).join('');
+  if (finished.length > JOBS_HISTORY_DEFAULT) {
+    html += '<div class="muted" style="text-align:center;padding:6px">' +
+      '<a href="#" onclick="toggleJobsExpanded(event)" style="color:#6c5ce7">' +
+      (state.jobsExpanded ? 'Show less ▴' : 'Show all ' + finished.length + ' jobs (' + (finished.length - JOBS_HISTORY_DEFAULT) + ' more) ▾') +
+      '</a></div>';
+  }
+  el.innerHTML = html;
 }
 
 // ── Module catalog + pipeline bindings ──

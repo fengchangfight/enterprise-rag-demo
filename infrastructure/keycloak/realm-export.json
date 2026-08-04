@@ -353,6 +353,7 @@
       "secret": "nextcloud-oidc-secret-change-in-prod",
       "redirectUris": ["http://localhost:6032/apps/user_oidc/code"],
       "webOrigins": ["http://localhost:6032"],
+      "attributes": {"post.logout.redirect.uris": "http://localhost:6032/*"},
       "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
       "optionalClientScopes": ["address", "phone", "offline_access"]
     },

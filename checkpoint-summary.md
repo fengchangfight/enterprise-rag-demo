@@ -1,0 +1,77 @@
+# Checkpoint Summary — 2026-08-03
+
+## 已完成改造
+
+### 1. Docker 存储清理
+- `docker system prune -a -f` → 回收 12.47 GB
+- `wsl --shutdown` + diskpart compact → `docker_data.vhdx` 从 88 GB → 25 GB
+- 注意：压缩 VHDX 前必须停 Docker Desktop + `wsl --terminate docker-desktop`
+
+### 2. Slim Doc-Parser（替换 15 GB unstructured-api）
+- 新建 `services/doc-parser/`
+- 410 MB（原版 15 GB 解压），缩减 97%
+- 支持 PDF (PyMuPDF)、DOCX (python-docx)、PPTX (python-pptx)、XLSX (openpyxl)
+- 暴露 `POST /general/v0/general`，API 兼容，worker 零改动
+- `docker-compose.yml` unstructured 服务改为 `build: ../services/doc-parser`
+
+### 3. Element-Aware Chunking
+- **normalizer_worker**: `parse_content()` 返回 `(text, elements)` tuple
+  - 二进制文件保留 doc-parser 的元素数组
+  - 纯文本文件包装为 `[{"type":"NarrativeText","text":"..."}]`
+- **DB**: `documents` 表新增 `content_elements JSONB` 列
+- **chunker_worker**: 新增 `chunk_elements()` 函数
+  - 元素为原子单位，不跨元素切分
+  - 只有超长元素才内部滑动窗口
+  - overlap 为整元素粒度（非字符截断）
+- **兼容**: `content_elements` 为空 → 自动 fallback 旧 `chunk_text()`
+
+### 4. Content-Hash Incremental Embedding
+- **DB**: `chunks` 表新增 `content_hash VARCHAR(64)` + 索引 `idx_chunks_doc_hash`
+- **chunker_worker**: `SHA256(content)` → 匹配旧 chunk 同 hash → 复用 ID → `INSERT ON CONFLICT` → diff DELETE 孤儿
+- **embedding_worker**: 新增 `embedding` 列检查 → 分 `new_chunks`/`reused_chunks` → 只对新 chunk 调 embedding service
+- **Kafka 消息格式不变**，下游通过 PG `embedding` 列判断是否需要重做
+
+### 5. 插件化 Embedding Provider
+- `embedding-service/app/main.py` 完全重写：
+  - `BaseEmbeddingProvider` 抽象基类
+  - `OpenAICompatibleProvider`（ZhipuAI/OpenAI/Jina/任何 /v1/embeddings 端点）
+  - `SentenceTransformerProvider`（MiniLM/BGE 本地推理，需 build arg）
+  - `ProviderRegistry`：`model_name → provider` 路由
+  - `/embed/batch` 接受可选 `model` 参数
+- `embedding_worker.py`：请求中带 `model` 字段（来自 `pipeline_config.embedding.model`）
+- Dockerfile 新增 `INSTALL_LOCAL_EMBEDDING` build arg 控制 sentence-transformers
+
+### 6. 启动的核心服务（19 容器）
+postgres, redpanda, minio, qdrant, keycloak, redis, litellm,
+presidio-analyzer, presidio-anonymizer, traefik, unstructured(slim),
+ingestion-api, query-api, management-api, embedding-service,
+normalizer/embedding/chunker/indexer workers
+
+## 当前 Pipeline 数据流
+
+```
+raw.documents (Kafka)
+  → normalizer: MinIO下载 → parse_content (wiki/UTF8 或 nextcloud/doc-parser)
+     → PII redaction (Presidio, 按 classification 过滤)
+     → INSERT documents (content_text + content_elements)
+  → normalized.documents (Kafka)
+  → chunker: 读 content_elements → chunk_elements() (元素感知)
+     → content-hash dedup → INSERT ON CONFLICT → diff DELETE 孤儿
+  → chunked.text (Kafka)
+  → embedding-worker: 读 chunks + embedding → 跳过有向量的
+     → 调 embedding-service (传 model 名) → UPDATE chunks.embedding
+  → embeddings.events (Kafka)
+  → indexer: Qdrant delete(doc_id) + upsert (chunk ID 稳定)
+```
+
+## 待做 / 已知问题
+- Chunker overlap 当两元素合起来超过 chunk_size 时退化为无 overlap（每个元素独立成 chunk），可接受
+- 老文档 content_elements=NULL → 自动走 chunk_text fallback
+- 本地 embedding (MiniLM) 需显式 `--build-arg INSTALL_LOCAL_EMBEDDING=true` 构建
+- 新增 OpenAI 兼容 provider → 只需 docker-compose 加 env var，零代码
+
+## PII Redaction 配置
+- 默认脱敏 `public`, `internal` 级文档（9 种实体：PERSON/EMAIL/PHONE/CREDIT_CARD/US_SSN/US_PASSPORT/IBAN_CODE/IP_ADDRESS/DATE_OF_BIRTH）
+- `confidential` 默认不脱敏（靠 ACL 控制访问）
+- 可通过 `pipeline_registry.ingestion.redaction` 按 tenant 定制
+- 查询端额外两层：Presidio 全实体 + 正则 guard

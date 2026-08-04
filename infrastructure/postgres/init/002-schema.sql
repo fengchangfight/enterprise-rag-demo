@@ -53,6 +53,10 @@ ALTER TABLE documents ADD COLUMN IF NOT EXISTS tsv tsvector
     ) STORED;
 CREATE INDEX IF NOT EXISTS idx_docs_fts ON documents USING GIN(tsv);
 
+-- Structured elements from doc-parser (preserved for element-aware chunking).
+-- NULL for legacy documents (chunker falls back to content_text).
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS content_elements JSONB;
+
 -- Chunks
 CREATE TABLE IF NOT EXISTS chunks (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -77,6 +81,11 @@ CREATE TABLE IF NOT EXISTS chunks (
 
 CREATE INDEX IF NOT EXISTS idx_chunks_doc ON chunks(doc_id);
 CREATE INDEX IF NOT EXISTS idx_chunks_tenant ON chunks(tenant_id);
+
+-- Content-hash dedup for incremental embedding (see chunker_worker)
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64);
+CREATE INDEX IF NOT EXISTS idx_chunks_doc_hash ON chunks(doc_id, content_hash);
+
 -- Note: ANN search is done in Qdrant. PG stores embeddings for reference/audit only.
 
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS tsv tsvector
@@ -96,7 +105,7 @@ CREATE TABLE IF NOT EXISTS ingestion_jobs (
     started_at      TIMESTAMPTZ,
     completed_at    TIMESTAMPTZ,
     error_log       JSONB DEFAULT '[]',
-    created_by      UUID,
+    created_by      TEXT,
     created_at      TIMESTAMPTZ DEFAULT now(),
     CONSTRAINT chk_job_status CHECK (status IN (
         'queued','running','completed','failed','cancelled'

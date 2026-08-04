@@ -86,6 +86,7 @@ func New(pool *pgxpool.Pool, keycloakURL string, enabled bool) (*Middleware, err
 func (m *Middleware) Handler() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		if !m.enabled {
+			c.Set("auth_username", "anonymous")
 			c.Next()
 			return
 		}
@@ -167,8 +168,21 @@ func (m *Middleware) Handler() gin.HandlerFunc {
 
 		c.Set("auth_tenant_id", tenantID.String())
 		c.Set("auth_roles", roles)
+		c.Set("auth_username", extractUsername(claims))
 		c.Next()
 	}
+}
+
+// extractUsername picks a human-readable caller identity from the token:
+// preferred_username, falling back to the subject, then "unknown".
+func extractUsername(claims jwt.MapClaims) string {
+	if v, _ := claims["preferred_username"].(string); v != "" {
+		return v
+	}
+	if v, _ := claims["sub"].(string); v != "" {
+		return v
+	}
+	return "unknown"
 }
 
 // extractRoles reads realm roles from the realm_access.roles claim.

@@ -19,10 +19,13 @@ import boto3
 import httpx
 from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
 
+from app.job_progress import increment_job_progress, make_error_entry
 from app.pipeline_config import get_ingestion_config
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("normalizer-worker")
+
+MAX_MSG_ATTEMPTS = 3  # 1 initial try + 2 inline retries on transient errors
 
 REDPANDA_BROKERS = os.getenv("REDPANDA_BROKERS", "localhost:19092")
 POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://ragadmin:changeme_rag_2024@localhost:5432/ragpipeline")
@@ -79,31 +82,38 @@ async def parse_content(
     content_raw: str,
     content_type: str,
     source_type: str,
-) -> str:
-    """Parse raw bytes to plain text based on source and content type."""
+) -> tuple[str, list[dict] | None]:
+    """Parse raw bytes to plain text + structured elements.
+
+    Returns (text, elements | None).
+    - text: plain text for full-text search / PII redaction / chunking fallback
+    - elements: structured element array for element-aware chunking;
+      None means "no structure available, use text-only fallback"
+    """
     try:
         raw_bytes = base64.b64decode(content_raw)
     except Exception:
-        return content_raw
+        return content_raw, None
 
     # Wiki / Gitea / SEC filings: already text, just decode
     if source_type in ("wiki", "gitea", "sec_filing"):
         try:
             text = raw_bytes.decode("utf-8", errors="replace")
         except Exception:
-            return f"[Unparseable: {len(raw_bytes)} bytes]"
+            return f"[Unparseable: {len(raw_bytes)} bytes]", None
         # Lightweight HTML strip if needed
         if source_type == "wiki" and content_type in ("text/html", "text/markdown"):
             text = re.sub(r'<[^>]+>', '', text)
         if source_type == "sec_filing" and content_type == "text/html":
             text = re.sub(r'<[^>]+>', '', text)
-        return text
+        return text, [{"type": "NarrativeText", "text": text}]
 
-    # Nextcloud / binary files: use Unstructured.io
+    # Nextcloud / binary files: use doc-parser (slim Unstructured drop-in)
     if source_type == "nextcloud":
         if content_type in ("text/plain", "text/markdown"):
-            return raw_bytes.decode("utf-8", errors="replace")
-        # Binary formats: call Unstructured.io
+            text = raw_bytes.decode("utf-8", errors="replace")
+            return text, [{"type": "NarrativeText", "text": text}]
+        # Binary formats: call doc-parser
         try:
             resp = await http.post(
                 f"{UNSTRUCTURED_URL}/general/v0/general",
@@ -112,22 +122,33 @@ async def parse_content(
             )
             resp.raise_for_status()
             parts = resp.json()
-            text = "\n\n".join(p.get("text", "") for p in parts)
+            # Preserve structured elements for element-aware chunking
+            elements = [
+                {"type": p.get("type", "NarrativeText"),
+                 "text": p.get("text", ""),
+                 "element_id": p.get("element_id", ""),
+                 "metadata": p.get("metadata", {})}
+                for p in parts
+                if p.get("text", "").strip()
+            ]
+            text = "\n\n".join(e["text"] for e in elements)
             if text.strip():
-                return text
+                return text, elements
         except Exception as e:
-            logger.warning("Unstructured.io failed for %s: %s", content_type, e)
+            logger.warning("doc-parser failed for %s: %s", content_type, e)
         # Fallback: try UTF-8 decode
         try:
-            return raw_bytes.decode("utf-8", errors="replace")
+            text = raw_bytes.decode("utf-8", errors="replace")
+            return text, [{"type": "NarrativeText", "text": text}]
         except Exception:
-            return f"[Binary {content_type} — {len(raw_bytes)} bytes — needs Unstructured.io]"
+            return f"[Binary {content_type} — {len(raw_bytes)} bytes — needs doc-parser]", None
 
     # Default: try UTF-8
     try:
-        return raw_bytes.decode("utf-8", errors="replace")
+        text = raw_bytes.decode("utf-8", errors="replace")
+        return text, [{"type": "NarrativeText", "text": text}]
     except Exception:
-        return f"[Unparseable: {len(raw_bytes)} bytes]"
+        return f"[Unparseable: {len(raw_bytes)} bytes]", None
 
 
 async def redact_pii(
@@ -171,47 +192,24 @@ async def redact_pii(
 
 
 async def mark_failed(pg, doc_id: str, ingestion_job_id, error: str):
-    """Mark document failed and append an entry to the job's error_log (cap 100)."""
+    """Mark document failed, count the failure on the job, and append to error_log."""
     try:
         async with pg.acquire() as conn:
             try:
                 doc_uuid = uuid.UUID(doc_id)
-            except (ValueError, AttributeError):
+            except (ValueError, AttributeError, TypeError):
                 doc_uuid = None
             if doc_uuid is not None:
                 await conn.execute(
                     "UPDATE documents SET pipeline_status = 'failed', error_message = $2, updated_at = NOW() WHERE id = $1",
                     doc_uuid, error[:1000],
                 )
-            if ingestion_job_id:
-                try:
-                    job_uuid = uuid.UUID(str(ingestion_job_id))
-                except (ValueError, AttributeError):
-                    return
-                entry = json.dumps([{
-                    "doc_id": doc_id,
-                    "stage": "normalizer",
-                    "error": error[:500],
-                    "ts": datetime.now(timezone.utc).isoformat(),
-                }])
-                await conn.execute(
-                    """
-                    UPDATE ingestion_jobs
-                    SET failed_docs = failed_docs + 1,
-                        error_log = (
-                            SELECT COALESCE(jsonb_agg(e ORDER BY ord), '[]'::jsonb)
-                            FROM (
-                                SELECT e, ord
-                                FROM jsonb_array_elements(error_log || $2::jsonb) WITH ORDINALITY AS t(e, ord)
-                                ORDER BY ord DESC LIMIT 100
-                            ) s
-                        )
-                    WHERE id = $1
-                    """,
-                    job_uuid, entry,
-                )
     except Exception as e:
-        logger.error("Failed to record failure for doc_id=%s: %s", doc_id, e)
+        logger.error("Failed to mark document failed for doc_id=%s: %s", doc_id, e)
+    await increment_job_progress(
+        pg, ingestion_job_id, failed=1,
+        error_entry=make_error_entry(doc_id, "normalizer", error),
+    )
 
 
 async def main():
@@ -234,120 +232,150 @@ async def main():
     async with httpx.AsyncClient() as http:
         logger.info("Normalizer worker started. Unstructured: %s", UNSTRUCTURED_URL)
 
+        async def process_event(event):
+            payload = event.get("payload", {})
+            doc_id = payload.get("doc_id", str(uuid.uuid4()))
+            tenant_id = payload.get("tenant_id")
+            pipeline_name = payload.get("pipeline_name")
+            source_type = payload.get("source_type", "unknown")
+            content_type = payload.get("content_type", "text/plain")
+
+            logger.info("Normalizing doc_id=%s type=%s source=%s", doc_id, content_type, source_type)
+
+            try:
+                # ── Fetch raw content: MinIO reference (new) or inline base64 (legacy crawler) ──
+                content_ref = payload.get("content_ref")
+                if content_ref:
+                    raw_bytes = await asyncio.to_thread(download_from_minio, content_ref)
+                    content_raw = base64.b64encode(raw_bytes).decode("utf-8")
+                else:
+                    content_raw = payload.get("content_raw_base64", payload.get("content_raw", ""))
+
+                config = await get_ingestion_config(pg, tenant_id, pipeline_name)
+                redaction = config["redaction"]
+
+                # ── Parse ──
+                text, elements = await parse_content(http, content_raw, content_type, source_type)
+                # PG TEXT columns reject NUL bytes — strip them right after
+                # parsing so PII redaction and every downstream stage see clean text.
+                text = text.replace("\x00", "")
+
+                # ── PII Scan ──
+                classification = get_classification(payload)
+                redact_classifications = set(redaction.get("classifications") or REDACT_CLASSIFICATIONS)
+                redact_entities = redaction.get("entities") or REDACT_ENTITIES
+                should_redact = bool(redaction.get("enabled", True)) and classification in redact_classifications
+                pii_entities = []
+                pii_redacted_count = 0
+
+                if should_redact and text:
+                    redacted, pii_entities, ok = await redact_pii(http, text, doc_id, redact_entities)
+                    if ok and pii_entities:
+                        pii_redacted_count = text.count("[REDACTED]") - redacted.count("[REDACTED]")  # will be positive
+                        pii_redacted_count = max(pii_redacted_count, len(pii_entities))
+                        logger.info("PII REDACTED: doc_id=%s classification=%s entities=%d", doc_id, classification, len(pii_entities))
+                        text = redacted
+
+                # ── Store in PostgreSQL ──
+                doc_uuid = uuid.UUID(doc_id) if len(doc_id) == 36 else uuid.uuid4()
+                tenant_uuid = uuid.UUID(tenant_id) if tenant_id and len(tenant_id) == 36 else None
+
+                await pg.execute(
+                    """
+                    INSERT INTO documents (id, tenant_id, source_type, source_ref, content_type,
+                        title, content_text, content_elements, language, classification, pipeline_status, metadata, acl)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'normalized', $11, $12)
+                    ON CONFLICT (id) DO UPDATE SET
+                        content_text = $7, content_elements = $8, pipeline_status = 'normalized', updated_at = NOW()
+                    """,
+                    doc_uuid, tenant_uuid, source_type,
+                    payload.get("source_ref", ""), content_type,
+                    payload.get("title", payload.get("metadata", {}).get("title", "Untitled")),
+                    text, json.dumps(elements) if elements else None,
+                    payload.get("language", "en"), classification,
+                    json.dumps(payload.get("metadata", {})),
+                    json.dumps(payload.get("acl", {})),
+                )
+            except Exception as e:
+                logger.exception("Normalizer failed for doc_id=%s: %s", doc_id, e)
+                await mark_failed(pg, doc_id, event.get("ingestion_job_id"), str(e))
+                return
+
+            # ── Publish reference-only message ──
+            normalized = {
+                "event_id": str(uuid.uuid4()),
+                "event_type": "document_normalized",
+                "tenant_id": tenant_id,
+                "ingestion_job_id": event.get("ingestion_job_id"),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "payload": {
+                    "doc_id": doc_id,
+                    "source_type": source_type,
+                    "source_ref": payload.get("source_ref", ""),
+                    "title": payload.get("title", payload.get("metadata", {}).get("title", "Untitled")),
+                    "language": payload.get("language", "en"),
+                    "classification": classification,
+                    "pii_scan": {
+                        "scanned": True,
+                        "classification": classification,
+                        "redacted": should_redact and pii_redacted_count > 0,
+                        "entities_found": len(pii_entities),
+                        "redactions_count": pii_redacted_count,
+                        "entity_types": list({e["type"] for e in pii_entities}),
+                    },
+                },
+            }
+            if pipeline_name:
+                normalized["payload"]["pipeline_name"] = pipeline_name
+
+            await producer.send_and_wait(OUTPUT_TOPIC, normalized)
+            logger.info("Published normalized ref doc_id=%s (message ~%d bytes)", doc_id, len(json.dumps(normalized)))
+
+            # ── Audit ──
+            if pii_entities and pii_redacted_count > 0:
+                await producer.send_and_wait(AUDIT_TOPIC, {
+                    "event_id": str(uuid.uuid4()),
+                    "event_type": "pii_redacted_ingest",
+                    "tenant_id": tenant_id,
+                    "user_id": "system",
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                    "payload": {
+                        "action": "redact", "resource": "document", "resource_id": doc_id,
+                        "details": {"classification": classification, "entities_found": len(pii_entities),
+                                    "redactions_count": pii_redacted_count,
+                                    "entity_types": list({e["type"] for e in pii_entities}),
+                                    "stage": "normalizer", "defense_layer": 1},
+                        "status": "success",
+                    },
+                })
+
         try:
             async for msg in consumer:
                 event = msg.value
-                payload = event.get("payload", {})
-                doc_id = payload.get("doc_id", str(uuid.uuid4()))
-                tenant_id = payload.get("tenant_id")
-                pipeline_name = payload.get("pipeline_name")
-                source_type = payload.get("source_type", "unknown")
-                content_type = payload.get("content_type", "text/plain")
-
-                logger.info("Normalizing doc_id=%s type=%s source=%s", doc_id, content_type, source_type)
-
-                try:
-                    # ── Fetch raw content: MinIO reference (new) or inline base64 (legacy crawler) ──
-                    content_ref = payload.get("content_ref")
-                    if content_ref:
-                        raw_bytes = await asyncio.to_thread(download_from_minio, content_ref)
-                        content_raw = base64.b64encode(raw_bytes).decode("utf-8")
-                    else:
-                        content_raw = payload.get("content_raw_base64", payload.get("content_raw", ""))
-
-                    config = await get_ingestion_config(pg, tenant_id, pipeline_name)
-                    redaction = config["redaction"]
-
-                    # ── Parse ──
-                    text = await parse_content(http, content_raw, content_type, source_type)
-
-                    # ── PII Scan ──
-                    classification = get_classification(payload)
-                    redact_classifications = set(redaction.get("classifications") or REDACT_CLASSIFICATIONS)
-                    redact_entities = redaction.get("entities") or REDACT_ENTITIES
-                    should_redact = bool(redaction.get("enabled", True)) and classification in redact_classifications
-                    pii_entities = []
-                    pii_redacted_count = 0
-
-                    if should_redact and text:
-                        redacted, pii_entities, ok = await redact_pii(http, text, doc_id, redact_entities)
-                        if ok and pii_entities:
-                            pii_redacted_count = text.count("[REDACTED]") - redacted.count("[REDACTED]")  # will be positive
-                            pii_redacted_count = max(pii_redacted_count, len(pii_entities))
-                            logger.info("PII REDACTED: doc_id=%s classification=%s entities=%d", doc_id, classification, len(pii_entities))
-                            text = redacted
-
-                    # ── Store in PostgreSQL ──
-                    doc_uuid = uuid.UUID(doc_id) if len(doc_id) == 36 else uuid.uuid4()
-                    tenant_uuid = uuid.UUID(tenant_id) if tenant_id and len(tenant_id) == 36 else None
-
-                    await pg.execute(
-                        """
-                        INSERT INTO documents (id, tenant_id, source_type, source_ref, content_type,
-                            title, content_text, language, classification, pipeline_status, metadata, acl)
-                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'normalized', $10, $11)
-                        ON CONFLICT (id) DO UPDATE SET
-                            content_text = $7, pipeline_status = 'normalized', updated_at = NOW()
-                        """,
-                        doc_uuid, tenant_uuid, source_type,
-                        payload.get("source_ref", ""), content_type,
-                        payload.get("title", payload.get("metadata", {}).get("title", "Untitled")),
-                        text, payload.get("language", "en"), classification,
-                        json.dumps(payload.get("metadata", {})),
-                        json.dumps(payload.get("acl", {})),
-                    )
-                except Exception as e:
-                    logger.exception("Normalizer failed for doc_id=%s: %s", doc_id, e)
-                    await mark_failed(pg, doc_id, event.get("ingestion_job_id"), str(e))
-                    continue
-
-                # ── Publish reference-only message ──
-                normalized = {
-                    "event_id": str(uuid.uuid4()),
-                    "event_type": "document_normalized",
-                    "tenant_id": tenant_id,
-                    "ingestion_job_id": event.get("ingestion_job_id"),
-                    "timestamp": datetime.now(timezone.utc).isoformat(),
-                    "payload": {
-                        "doc_id": doc_id,
-                        "source_type": source_type,
-                        "source_ref": payload.get("source_ref", ""),
-                        "title": payload.get("title", payload.get("metadata", {}).get("title", "Untitled")),
-                        "language": payload.get("language", "en"),
-                        "classification": classification,
-                        "pii_scan": {
-                            "scanned": True,
-                            "classification": classification,
-                            "redacted": should_redact and pii_redacted_count > 0,
-                            "entities_found": len(pii_entities),
-                            "redactions_count": pii_redacted_count,
-                            "entity_types": list({e["type"] for e in pii_entities}),
-                        },
-                    },
-                }
-                if pipeline_name:
-                    normalized["payload"]["pipeline_name"] = pipeline_name
-
-                await producer.send_and_wait(OUTPUT_TOPIC, normalized)
-                logger.info("Published normalized ref doc_id=%s (message ~%d bytes)", doc_id, len(json.dumps(normalized)))
-
-                # ── Audit ──
-                if pii_entities and pii_redacted_count > 0:
-                    await producer.send_and_wait(AUDIT_TOPIC, {
-                        "event_id": str(uuid.uuid4()),
-                        "event_type": "pii_redacted_ingest",
-                        "tenant_id": tenant_id,
-                        "user_id": "system",
-                        "timestamp": datetime.now(timezone.utc).isoformat(),
-                        "payload": {
-                            "action": "redact", "resource": "document", "resource_id": doc_id,
-                            "details": {"classification": classification, "entities_found": len(pii_entities),
-                                        "redactions_count": pii_redacted_count,
-                                        "entity_types": list({e["type"] for e in pii_entities}),
-                                        "stage": "normalizer", "defense_layer": 1},
-                            "status": "success",
-                        },
-                    })
+                payload = event.get("payload") or {}
+                doc_id = payload.get("doc_id")
+                job_id = event.get("ingestion_job_id")
+                # Per-message safety net: transient PG/Redpanda errors get inline
+                # retries; a poison message is marked failed and dropped instead of
+                # crashing the consumer into a crash-redeliver loop.
+                for attempt in range(1, MAX_MSG_ATTEMPTS + 1):
+                    try:
+                        await process_event(event)
+                        break
+                    except Exception as e:
+                        if attempt < MAX_MSG_ATTEMPTS:
+                            logger.warning(
+                                "Transient error processing doc_id=%s (attempt %d/%d), retrying in 2s: %s",
+                                doc_id, attempt, MAX_MSG_ATTEMPTS, e,
+                            )
+                            await asyncio.sleep(2)
+                        else:
+                            logger.exception(
+                                "Message permanently failed for doc_id=%s after %d attempts; dropping",
+                                doc_id, MAX_MSG_ATTEMPTS,
+                            )
+                            if doc_id:
+                                await mark_failed(pg, doc_id, job_id, f"unhandled error: {e}")
 
         finally:
             await consumer.stop()

@@ -222,13 +222,14 @@ func (s *Store) GetTypeBinding(ctx context.Context, tenantID uuid.UUID, sourceTy
 
 // CreateJob inserts an ingestion_jobs row with status queued. sourceConfig is a
 // snapshot of the source config (with source_id injected) used for the run.
-func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType string, sourceConfig json.RawMessage) (*models.IngestionJob, error) {
+// createdBy is the preferred_username of the user who triggered the job.
+func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType string, sourceConfig json.RawMessage, createdBy string) (*models.IngestionJob, error) {
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO ingestion_jobs (tenant_id, source_type, source_config)
-		VALUES ($1, $2, $3)
+		INSERT INTO ingestion_jobs (tenant_id, source_type, source_config, created_by)
+		VALUES ($1, $2, $3, $4)
 		RETURNING id, tenant_id, source_type, source_config, status, total_docs,
-		          processed_docs, failed_docs, started_at, completed_at, error_log, created_at`,
-		tenantID, sourceType, sourceConfig)
+		          processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at`,
+		tenantID, sourceType, sourceConfig, createdBy)
 	job, err := scanJob(row)
 	if err != nil {
 		return nil, fmt.Errorf("creating ingestion job: %w", err)
@@ -240,7 +241,7 @@ func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType st
 func (s *Store) GetJob(ctx context.Context, id uuid.UUID) (*models.IngestionJob, error) {
 	row := s.pool.QueryRow(ctx, `
 		SELECT id, tenant_id, source_type, source_config, status, total_docs,
-		       processed_docs, failed_docs, started_at, completed_at, error_log, created_at
+		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
 		FROM ingestion_jobs WHERE id = $1`, id)
 	job, err := scanJob(row)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -250,6 +251,69 @@ func (s *Store) GetJob(ctx context.Context, id uuid.UUID) (*models.IngestionJob,
 		return nil, fmt.Errorf("getting ingestion job: %w", err)
 	}
 	return job, nil
+}
+
+// FindActiveJobForSource returns the newest queued/running ingestion job that
+// references the given data source (via the source_id injected into the job's
+// source_config snapshot), or (nil, nil) when none is active. Unlike the
+// runner's in-memory lock, this check survives restarts and stays true until
+// the job reaches a terminal state.
+func (s *Store) FindActiveJobForSource(ctx context.Context, tenantID, sourceID uuid.UUID) (*models.IngestionJob, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT id, tenant_id, source_type, source_config, status, total_docs,
+		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
+		FROM ingestion_jobs
+		WHERE tenant_id = $1 AND status IN ('queued', 'running')
+		  AND source_config->>'source_id' = $2
+		ORDER BY created_at DESC, id
+		LIMIT 1`, tenantID, sourceID.String())
+	job, err := scanJob(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("finding active job for source: %w", err)
+	}
+	return job, nil
+}
+
+// ListJobs returns the most recent ingestion jobs for a tenant (created_at
+// DESC) plus the total number of jobs. limit defaults to 20 and caps at 100.
+func (s *Store) ListJobs(ctx context.Context, tenantID uuid.UUID, limit int) ([]models.IngestionJob, int, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 20
+	}
+
+	var total int
+	if err := s.pool.QueryRow(ctx,
+		`SELECT COUNT(*) FROM ingestion_jobs WHERE tenant_id = $1`, tenantID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("counting ingestion jobs: %w", err)
+	}
+
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, tenant_id, source_type, source_config, status, total_docs,
+		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
+		FROM ingestion_jobs
+		WHERE tenant_id = $1
+		ORDER BY created_at DESC, id
+		LIMIT $2`, tenantID, limit)
+	if err != nil {
+		return nil, 0, fmt.Errorf("listing ingestion jobs: %w", err)
+	}
+	defer rows.Close()
+
+	items := []models.IngestionJob{}
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		items = append(items, *j)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
 }
 
 // UpdateJobStatus sets the job status (and completed_at for terminal states).
@@ -315,7 +379,7 @@ func scanJob(row pgx.Row) (*models.IngestionJob, error) {
 	var j models.IngestionJob
 	err := row.Scan(&j.ID, &j.TenantID, &j.SourceType, &j.SourceConfig, &j.Status,
 		&j.TotalDocs, &j.ProcessedDocs, &j.FailedDocs, &j.StartedAt, &j.CompletedAt,
-		&j.ErrorLog, &j.CreatedAt)
+		&j.ErrorLog, &j.CreatedBy, &j.CreatedAt)
 	if err != nil {
 		return nil, err
 	}

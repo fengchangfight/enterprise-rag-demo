@@ -79,6 +79,7 @@ type IngestionJob struct {
 	StartedAt     *time.Time      `json:"started_at,omitempty"`
 	CompletedAt   *time.Time      `json:"completed_at,omitempty"`
 	ErrorLog      json.RawMessage `json:"error_log"`
+	CreatedBy     *string         `json:"created_by"`
 	CreatedAt     time.Time       `json:"created_at"`
 }
 
