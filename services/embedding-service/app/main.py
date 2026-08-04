@@ -3,7 +3,6 @@ Embedding microservice — pluggable multi-provider architecture.
 
 Supported providers (config-driven via env vars):
   - OpenAI-compatible API (ZhipuAI, OpenAI, any /v1/embeddings endpoint)
-  - Sentence-Transformers local inference (MiniLM, BGE, etc.)
 
 Providers are registered at startup from environment variables.
 Add a new provider: implement BaseEmbeddingProvider, register it in startup().
@@ -130,62 +129,6 @@ class OpenAICompatibleProvider(BaseEmbeddingProvider):
             return embeddings
 
 
-# ── Sentence-Transformer Provider (local MiniLM / BGE / etc.) ───
-
-class SentenceTransformerProvider(BaseEmbeddingProvider):
-    """Local inference via sentence-transformers.
-
-    Env vars:
-      LOCAL_EMBEDDING_MODEL=all-MiniLM-L6-v2
-      LOCAL_EMBEDDING_DEVICE=cpu|cuda
-      LOCAL_EMBEDDING_DIMS=384
-    """
-
-    def __init__(self, model_id: str, device: str = "cpu", dims: int = 0):
-        self._model_id = model_id
-        self._dims = dims
-        self._provider = "sentence-transformers"
-        self._device = device
-        self._model = None  # lazy load
-
-    @property
-    def model_name(self) -> str:
-        return self._model_id
-
-    @property
-    def dimensions(self) -> int:
-        return self._dims
-
-    @property
-    def provider_name(self) -> str:
-        return self._provider
-
-    def _load(self):
-        if self._model is not None:
-            return
-        try:
-            from sentence_transformers import SentenceTransformer
-        except ImportError:
-            raise HTTPException(
-                503,
-                "sentence-transformers not installed. "
-                "Rebuild image with --build-arg INSTALL_LOCAL_EMBEDDING=true",
-            )
-        logger.info("Loading local model %s on %s...", self._model_id, self._device)
-        self._model = SentenceTransformer(self._model_id, device=self._device)
-        if self._dims == 0:
-            self._dims = self._model.get_sentence_embedding_dimension()
-            logger.info("Detected %s dims=%d", self._model_id, self._dims)
-
-    async def embed(self, texts: list[str]) -> list[list[float]]:
-        import asyncio
-        self._load()
-        embeddings = await asyncio.to_thread(
-            self._model.encode, texts, normalize_embeddings=True
-        )
-        return embeddings.tolist()
-
-
 # ── Provider Registry ────────────────────────────────────────────
 
 class ProviderRegistry:
@@ -239,34 +182,15 @@ def _register_openai_compatible(
     registry.register(p, is_default=is_default)
 
 
-def _register_local(prefix: str, default_model: str, is_default: bool):
-    """Register a local SentenceTransformer provider from env vars.
-
-    Env: {PREFIX}_MODEL, {PREFIX}_DEVICE, {PREFIX}_DIMS
-    """
-    model_id = os.getenv(f"{prefix}_MODEL", "")
-    if not model_id:
-        return
-    device = os.getenv(f"{prefix}_DEVICE", "cpu")
-    dims = int(os.getenv(f"{prefix}_DIMS", "0"))
-    registry.register(
-        SentenceTransformerProvider(model_id, device, dims),
-        is_default=is_default,
-    )
-
-
 def _register_from_env():
     """Discover and register providers from environment variables.
 
     Supported patterns:
       ZHIPU_API_KEY=xxx → registers ZhipuAI provider (default if first)
       OPENAI_API_KEY=xxx → registers OpenAI provider
-      LOCAL_EMBEDDING_MODEL=all-MiniLM-L6-v2 → registers local ST provider
 
-    ZhipuAI is the default unless LOCAL_EMBEDDING_DEFAULT=true.
     Register order determines fallback priority.
     """
-    local_is_default = os.getenv("LOCAL_EMBEDDING_DEFAULT", "").lower() in ("1", "true", "yes")
 
     # ZhipuAI
     _register_openai_compatible(
@@ -274,7 +198,7 @@ def _register_from_env():
         "embedding-2",
         "https://open.bigmodel.cn/api/paas/v4",
         "zhipuai",
-        is_default=not local_is_default,
+        is_default=True,
     )
 
     # OpenAI / any compatible
@@ -285,9 +209,6 @@ def _register_from_env():
         "openai",
         is_default=False,
     )
-
-    # Local sentence-transformers
-    _register_local("LOCAL_EMBEDDING", "", is_default=local_is_default)
 
 
 # ── FastAPI ──────────────────────────────────────────────────────

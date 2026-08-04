@@ -13,15 +13,6 @@ RUN pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
     "pydantic>=2.7" \
     "httpx>=0.27"
 
-# Optional: local embedding models (MiniLM, BGE, etc.)
-# Set INSTALL_LOCAL_EMBEDDING=true to include sentence-transformers (~2 GB with torch).
-# Without this, only API-based providers (ZhipuAI, OpenAI) are available.
-ARG INSTALL_LOCAL_EMBEDDING=false
-RUN if [ "$INSTALL_LOCAL_EMBEDDING" = "true" ]; then \
-      pip install --no-cache-dir -i https://pypi.tuna.tsinghua.edu.cn/simple \
-        "sentence-transformers>=3.0"; \
-    fi
-
 COPY app/ ./app/
 
 EXPOSE 8400

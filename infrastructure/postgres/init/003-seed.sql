@@ -15,8 +15,6 @@ INSERT INTO model_registry (tenant_id, model_name, model_type, provider, model_i
      '{"temperature": 0.1, "max_tokens": 1024, "context_window": 8192}', 0.00014),
     ('00000000-0000-0000-0000-000000000001', 'deepseek-standard', 'generation', 'deepseek', 'deepseek-v4-pro',
      '{"temperature": 0.3, "max_tokens": 4096, "context_window": 32768}', 0.00028),
-    ('00000000-0000-0000-0000-000000000001', 'embedding-minilm', 'embedding', 'sentence-transformers', 'all-MiniLM-L6-v2',
-     '{"dimensions": 384, "normalize": true}', 0.0),
     ('00000000-0000-0000-0000-000000000001', 'reranker-marco', 'reranker', 'sentence-transformers', 'cross-encoder/ms-marco-MiniLM-L-6-v2',
      '{"top_k": 5}', 0.0),
     -- Modules referenced by seeded pipelines (kept in sync so pipeline validation passes)
