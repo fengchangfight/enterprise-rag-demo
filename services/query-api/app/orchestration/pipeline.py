@@ -375,11 +375,23 @@ class RAGPipeline:
         self, query: str, tenant_id: uuid.UUID, filters: Any, pipeline_params: dict[str, Any] | None = None
     ) -> list[RetrievedChunk]:
         """Hybrid retrieval: BM25 (PG ts_rank) + Dense (Qdrant) with configurable fusion."""
-        # Compute query embedding
+        # Resolve vector space and embedding model from pipeline params.
+        # In the future this can also be loaded from pipeline_registry.
+        vector_space = "general"
+        embedding_model = "zhipu-embedding-2"
+        if pipeline_params:
+            vector_space = pipeline_params.get("vector_space") or vector_space
+            embedding_model = (
+                pipeline_params.get("embedding", {}).get("model")
+                or pipeline_params.get("retriever", {}).get("dense", {}).get("model")
+                or embedding_model
+            )
+
+        # Compute query embedding (must use the same model as the indexed chunks)
         try:
             emb_resp = await self.http.post(
                 f"{EMBEDDING_SERVICE_URL}/embed",
-                params={"text": query, "normalize": "true"},
+                params={"text": query, "normalize": "true", "model": embedding_model},
             )
             emb_resp.raise_for_status()
             query_vector = emb_resp.json()["embeddings"][0]
@@ -409,6 +421,8 @@ class RAGPipeline:
             dense_top_k=pipeline_params.get("retriever", {}).get("dense", {}).get("top_k", 50) if pipeline_params else 50,
             sparse_top_k=pipeline_params.get("retriever", {}).get("sparse", {}).get("top_k", 50) if pipeline_params else 50,
             filters=filter_dict if filter_dict else None,
+            vector_space=vector_space,
+            embedding_model=embedding_model,
         )
 
         logger.info(

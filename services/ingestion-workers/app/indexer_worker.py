@@ -31,18 +31,39 @@ OUTPUT_TOPIC = "indexing.events"
 GROUP_ID = "indexer-group"
 
 
-def collection_name(tenant_id: str) -> str:
-    return f"rag_{tenant_id.replace('-', '_')}"
+def safe_name(value: str) -> str:
+    """Make a value safe for use in a Qdrant collection name."""
+    import re
+    return re.sub(r"[^a-zA-Z0-9_]", "_", value).lower()
 
 
-async def ensure_collection(qdrant: QdrantClient, tenant_id: str, vector_size: int) -> tuple[bool, int | None]:
-    """Create Qdrant collection for tenant if it doesn't exist.
+def collection_name(tenant_id: str, vector_space: str, model_name: str, vector_size: int) -> str:
+    """Build a Qdrant collection name from (tenant, vector_space, model, dim).
+
+    Vector space is a logical grouping (e.g. 'general', 'email', 'teams').
+    Different vector spaces or different embedding models live in different
+    collections because Qdrant requires a fixed vector size per collection.
+    """
+    safe_tenant = tenant_id.replace("-", "_")
+    safe_space = safe_name(vector_space)
+    safe_model = safe_name(model_name)
+    return f"rag_{safe_tenant}_{safe_space}_{safe_model}_{vector_size}"
+
+
+async def ensure_collection(
+    qdrant: QdrantClient,
+    tenant_id: str,
+    vector_space: str,
+    model_name: str,
+    vector_size: int,
+) -> tuple[bool, int | None]:
+    """Create Qdrant collection for (tenant, vector_space, model) if needed.
 
     Returns (ok, existing_size). ok is False when the collection already
     exists with a different vector dimension (caller must not index;
     the collection is never auto-deleted).
     """
-    coll_name = collection_name(tenant_id)
+    coll_name = collection_name(tenant_id, vector_space, model_name, vector_size)
     try:
         info = qdrant.get_collection(coll_name)
         existing_size = info.config.params.vectors.size
@@ -63,21 +84,15 @@ async def ensure_collection(qdrant: QdrantClient, tenant_id: str, vector_size: i
             ),
         )
         # Create payload indexes
-        qdrant.create_payload_index(
-            collection_name=coll_name,
-            field_name="classification",
-            field_schema=models.PayloadSchemaType.KEYWORD,
-        )
-        qdrant.create_payload_index(
-            collection_name=coll_name,
-            field_name="acl_tags",
-            field_schema=models.PayloadSchemaType.KEYWORD,
-        )
-        qdrant.create_payload_index(
-            collection_name=coll_name,
-            field_name="source_type",
-            field_schema=models.PayloadSchemaType.KEYWORD,
-        )
+        for field in ("classification", "acl_tags", "source_type"):
+            try:
+                qdrant.create_payload_index(
+                    collection_name=coll_name,
+                    field_name=field,
+                    field_schema=models.PayloadSchemaType.KEYWORD,
+                )
+            except Exception:
+                logger.debug("Payload index %s may already exist", field)
         logger.info("Created collection %s (dim=%d)", coll_name, vector_size)
         return True, None
 
@@ -133,12 +148,17 @@ async def main():
         doc_id = event.get("doc_id", str(uuid.uuid4()))
         tenant_id = event.get("tenant_id", str(uuid.uuid4()))
         ingestion_job_id = event.get("ingestion_job_id")
+        vector_space = event.get("vector_space") or "general"
+        embedding_model = event.get("embedding_model") or "unknown"
         source_type = "unknown"
 
         if not chunk_refs:
             return
 
-        logger.info("Indexing doc_id=%s chunks=%d tenant=%s", doc_id, len(chunk_refs), tenant_id)
+        logger.info(
+            "Indexing doc_id=%s chunks=%d tenant=%s vector_space=%s model=%s",
+            doc_id, len(chunk_refs), tenant_id, vector_space, embedding_model,
+        )
 
         # ── Load document source_type (not carried in the ref-only event chain) ──
         async with pg.acquire() as conn:
@@ -152,10 +172,11 @@ async def main():
         async with pg.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT id, content, embedding, classification, acl_tags, metadata,
-                          chunk_index, token_count
+                          chunk_index, token_count, vector_space, embedding_model
                    FROM chunks WHERE id = ANY($1::uuid[])""",
                 chunk_ids,
             )
+
         rows_by_id = {str(r["id"]): r for r in rows}
 
         # Rebuild chunks in ref order; PG columns are authoritative
@@ -203,7 +224,7 @@ async def main():
                 vector_size = len(emb)
                 break
 
-        coll_name = collection_name(tenant_id)
+        coll_name = collection_name(tenant_id, vector_space, embedding_model, vector_size)
         if vector_size == 0:
             # Every embedding is zero-filled, i.e. embedding failed for all of
             # them. Indexing nothing but still marking the doc 'indexed' would
@@ -212,7 +233,7 @@ async def main():
             await mark_failed(pg, doc_id, ingestion_job_id, "all embeddings failed")
             return
 
-        dims_ok, existing_size = await ensure_collection(qdrant, tenant_id, vector_size)
+        dims_ok, existing_size = await ensure_collection(qdrant, tenant_id, vector_space, embedding_model, vector_size)
         if not dims_ok:
             # Dimension mismatch: mark doc failed, do not touch the collection
             error_message = (
@@ -221,6 +242,13 @@ async def main():
             )
             await mark_failed(pg, doc_id, ingestion_job_id, error_message)
             return
+
+        # Persist the target Qdrant collection name so delete/audit can find it later.
+        async with pg.acquire() as conn:
+            await conn.execute(
+                "UPDATE chunks SET qdrant_collection = $2 WHERE id = ANY($1::uuid[])",
+                chunk_ids, coll_name,
+            )
 
         # Upsert to Qdrant
         points = []

@@ -20,6 +20,7 @@ logger = logging.getLogger("pipeline-config")
 CACHE_TTL_SECONDS = 60
 
 DEFAULT_INGESTION_CONFIG = {
+    "vector_space": "general",
     "chunking": {
         "chunk_size_chars": 2048,
         "chunk_overlap_chars": 512,
@@ -104,6 +105,8 @@ async def get_ingestion_config(pg, tenant_id, pipeline_name: str | None = None) 
             if isinstance(pipeline_config, str):
                 pipeline_config = json.loads(pipeline_config)
             stored = (pipeline_config or {}).get("ingestion") or {}
+            if isinstance(stored.get("vector_space"), str):
+                config["vector_space"] = stored["vector_space"]
             for section in ("chunking", "embedding", "redaction"):
                 if isinstance(stored.get(section), dict):
                     config[section].update(stored[section])

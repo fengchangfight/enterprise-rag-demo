@@ -86,6 +86,16 @@ CREATE INDEX IF NOT EXISTS idx_chunks_tenant ON chunks(tenant_id);
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS content_hash VARCHAR(64);
 CREATE INDEX IF NOT EXISTS idx_chunks_doc_hash ON chunks(doc_id, content_hash);
 
+-- Vector space tracking: which Qdrant collection this chunk was indexed into.
+-- vector_space is a logical grouping (e.g. 'general', 'email', 'teams');
+-- embedding_model is the model name used to produce the embedding;
+-- qdrant_collection is the actual collection name (tenant + vector_space + model + dim).
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS vector_space VARCHAR(64) DEFAULT 'general';
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(128);
+ALTER TABLE chunks ADD COLUMN IF NOT EXISTS qdrant_collection VARCHAR(256);
+CREATE INDEX IF NOT EXISTS idx_chunks_vector_space ON chunks(tenant_id, vector_space, embedding_model);
+CREATE INDEX IF NOT EXISTS idx_chunks_qdrant_collection ON chunks(qdrant_collection);
+
 -- Note: ANN search is done in Qdrant. PG stores embeddings for reference/audit only.
 
 ALTER TABLE chunks ADD COLUMN IF NOT EXISTS tsv tsvector

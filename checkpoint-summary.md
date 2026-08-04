@@ -64,11 +64,38 @@ raw.documents (Kafka)
   → indexer: Qdrant delete(doc_id) + upsert (chunk ID 稳定)
 ```
 
+## 7. Vector Space 设计（Qdrant 子集划分方案）
+
+**决策**：采用 **collection per (tenant, vector_space, embedding_model, dim)** 方案，而不是单一 tenant collection。
+
+**原因**：
+- 同一个 embedding model 的多个数据源（nextcloud/wiki/gitea）可以共享向量空间，天然跨源检索
+- 不同 embedding model 的向量维度/语义空间不同，必须物理隔离（如 email、Teams 未来可能用专用模型）
+- 为模型升级金丝雀/双写留有余地：双写阶段同时维护两个 collection
+
+**Collection 命名规则**：
+```
+rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
+# 例：rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024
+```
+
+**实现改动**：
+- `pipeline_registry.pipeline_config` 新增 `vector_space` 字段（默认 `"general"`）
+- `chunks` 表新增 `vector_space`、`embedding_model`、`qdrant_collection` 三列
+- `indexer_worker.py`：根据 `(tenant, vector_space, model, dim)` 创建/选择 collection；写入 `qdrant_collection`
+- `embedding_worker.py`：从 pipeline config 读 `vector_space`，随事件传给 indexer，并写入 PG
+- `query-api`：检索时根据 `pipeline_params.vector_space` + `pipeline_params.embedding.model` 构造 collection name，并用同名 model 生成 query vector
+- `ingestion-api deleteFromQdrant`：查询 chunks 的 `qdrant_collection`，从所有相关 collection 删除 point
+
+**当前 seeded pipelines**：
+- `default-pipeline`、`keyword-pipeline`、`semantic-pipeline` 均使用 `vector_space: "general"` + `embedding.model: "zhipu-embedding-2"`
+
 ## 待做 / 已知问题
 - Chunker overlap 当两元素合起来超过 chunk_size 时退化为无 overlap（每个元素独立成 chunk），可接受
 - 老文档 content_elements=NULL → 自动走 chunk_text fallback
-- 本地 embedding (MiniLM) 需显式 `--build-arg INSTALL_LOCAL_EMBEDDING=true` 构建
+- 本地 embedding (MiniLM) 已删除，不再支持
 - 新增 OpenAI 兼容 provider → 只需 docker-compose 加 env var，零代码
+- 未来 email/Teams 等高更新频率数据源可新建 `vector_space: "email"` / `vector_space: "teams"` 及对应 embedding model
 
 ## PII Redaction 配置
 - 默认脱敏 `public`, `internal` 级文档（9 种实体：PERSON/EMAIL/PHONE/CREDIT_CARD/US_SSN/US_PASSPORT/IBAN_CODE/IP_ADDRESS/DATE_OF_BIRTH）

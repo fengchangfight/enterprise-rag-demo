@@ -570,10 +570,40 @@ func (h *Handler) DeleteDocument(c *gin.Context) {
 	})
 }
 
-// deleteFromQdrant removes the document's points from its tenant collection.
-// Failures are logged only — PG is the source of truth for deletion.
+// deleteFromQdrant removes the document's points from every Qdrant collection
+// the document was indexed into. A doc may exist in multiple collections when
+// dual-write/canary indexing is enabled. Failures are logged only — PG is the
+// source of truth for deletion.
 func (h *Handler) deleteFromQdrant(tenantID, docID uuid.UUID) {
-	collection := "rag_" + strings.ReplaceAll(tenantID.String(), "-", "_")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	rows, err := h.store.Pool().Query(ctx,
+		"SELECT DISTINCT qdrant_collection FROM chunks WHERE doc_id = $1 AND qdrant_collection IS NOT NULL",
+		docID)
+	if err != nil {
+		log.Printf("qdrant cleanup %s: failed to list collections: %v", docID, err)
+		return
+	}
+	defer rows.Close()
+
+	var collections []string
+	for rows.Next() {
+		var coll string
+		if err := rows.Scan(&coll); err == nil && coll != "" {
+			collections = append(collections, coll)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		log.Printf("qdrant cleanup %s: error reading collections: %v", docID, err)
+	}
+
+	if len(collections) == 0 {
+		// Fallback to the legacy tenant-only collection name for docs indexed
+		// before vector_space tracking was introduced.
+		collections = append(collections, "rag_"+strings.ReplaceAll(tenantID.String(), "-", "_"))
+	}
+
 	body, _ := json.Marshal(map[string]any{
 		"filter": map[string]any{
 			"must": []map[string]any{
@@ -582,24 +612,24 @@ func (h *Handler) deleteFromQdrant(tenantID, docID uuid.UUID) {
 		},
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost,
-		fmt.Sprintf("%s/collections/%s/points/delete", h.qdrantURL, collection),
-		bytes.NewReader(body))
-	if err != nil {
-		log.Printf("qdrant cleanup %s: %v", docID, err)
-		return
-	}
-	req.Header.Set("Content-Type", "application/json")
+	for _, collection := range collections {
+		req, err := http.NewRequestWithContext(ctx, http.MethodPost,
+			fmt.Sprintf("%s/collections/%s/points/delete", h.qdrantURL, collection),
+			bytes.NewReader(body))
+		if err != nil {
+			log.Printf("qdrant cleanup %s from %s: %v", docID, collection, err)
+			continue
+		}
+		req.Header.Set("Content-Type", "application/json")
 
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		log.Printf("qdrant cleanup %s: %v", docID, err)
-		return
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		log.Printf("qdrant cleanup %s: status %d", docID, resp.StatusCode)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			log.Printf("qdrant cleanup %s from %s: %v", docID, collection, err)
+			continue
+		}
+		resp.Body.Close()
+		if resp.StatusCode >= 400 {
+			log.Printf("qdrant cleanup %s from %s: status %d", docID, collection, resp.StatusCode)
+		}
 	}
 }

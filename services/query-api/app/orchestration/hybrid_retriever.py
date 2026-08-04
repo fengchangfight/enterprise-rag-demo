@@ -341,12 +341,21 @@ class HybridRetriever:
         top_k: int = 50,
         score_threshold: float = 0.3,
         filters: dict[str, Any] | None = None,
+        vector_space: str = "general",
+        embedding_model: str = "zhipu-embedding-2",
     ) -> list[RetrievedChunk]:
         """
         Dense vector retrieval via Qdrant ANN search.
         query_vector must be pre-computed by the caller.
         """
-        coll_name = f"rag_{tenant_id.replace('-', '_')}"
+        import re
+        safe_tenant = tenant_id.replace("-", "_")
+        safe_space = re.sub(r"[^a-zA-Z0-9_]", "_", vector_space).lower()
+        safe_model = re.sub(r"[^a-zA-Z0-9_]", "_", embedding_model).lower()
+        # We don't know the vector size here, but the collection name includes it.
+        # Query the collection info to get the size, or infer from the query_vector.
+        vector_size = len(query_vector) if query_vector else 0
+        coll_name = f"rag_{safe_tenant}_{safe_space}_{safe_model}_{vector_size}"
         chunks: list[RetrievedChunk] = {}
 
         try:
@@ -488,6 +497,8 @@ class HybridRetriever:
         dense_top_k: int = 50,
         sparse_top_k: int = 50,
         filters: dict[str, Any] | None = None,
+        vector_space: str = "general",
+        embedding_model: str = "zhipu-embedding-2",
     ) -> list[RetrievedChunk]:
         """
         Hybrid retrieval with configurable fusion.
@@ -513,6 +524,8 @@ class HybridRetriever:
                 query_vector, tenant_id,
                 os.getenv("EMBEDDING_SERVICE_URL", "http://localhost:8400"),
                 dense_top_k, filters=filters,
+                vector_space=vector_space,
+                embedding_model=embedding_model,
             ),
             self._sparse_retrieve(query, tenant_id, sparse_top_k),
         )

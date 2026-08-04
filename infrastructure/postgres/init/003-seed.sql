@@ -67,6 +67,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
          "enabled": true,
          "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
        },
+       "vector_space": "general",
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
@@ -93,6 +94,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
        "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
+       "vector_space": "general",
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
@@ -116,6 +118,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
        "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
+       "vector_space": "general",
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},

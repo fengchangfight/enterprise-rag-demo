@@ -125,8 +125,9 @@ async def main():
             config = await get_ingestion_config(pg, tenant_id, pipeline_name)
             batch_size = int(config["embedding"]["batch_size"])
             embedding_model = config["embedding"]["model"]
+            vector_space = config.get("vector_space") or "general"
 
-            logger.info("Embedding doc_id=%s chunks=%d", doc_id, len(chunk_refs))
+            logger.info("Embedding doc_id=%s chunks=%d vector_space=%s model=%s", doc_id, len(chunk_refs), vector_space, embedding_model)
 
             # ── Fetch chunk content + embedding from PostgreSQL ──
             chunk_ids = [uuid.UUID(c["chunk_id"]) for c in chunk_refs]
@@ -196,9 +197,9 @@ async def main():
             if new_chunks:
                 async with pg.acquire() as conn:
                     await conn.executemany(
-                        "UPDATE chunks SET embedding = $2 WHERE id = $1",
+                        "UPDATE chunks SET embedding = $2, vector_space = $3, embedding_model = $4 WHERE id = $1",
                         [
-                            (uuid.UUID(c["chunk_id"]), c.get("embedding"))
+                            (uuid.UUID(c["chunk_id"]), c.get("embedding"), vector_space, embedding_model)
                             for c in new_chunks
                             if c.get("embedding") is not None
                         ],
@@ -215,6 +216,7 @@ async def main():
                 "ingestion_job_id": event.get("ingestion_job_id"),
                 "doc_id": doc_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
+                "vector_space": vector_space,
                 "embedding_model": embedding_model,
                 "chunks": [
                     {
