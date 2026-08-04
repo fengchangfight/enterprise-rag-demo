@@ -90,12 +90,24 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 **当前 seeded pipelines**：
 - `default-pipeline`、`keyword-pipeline`、`semantic-pipeline` 均使用 `vector_space: "general"` + `embedding.model: "zhipu-embedding-2"`
 
+## 启动与运维备注
+- 关键服务启动命令：`docker compose -f infrastructure/docker-compose.yml up -d`
+- `redpanda-console` 因 docker.io 拉取问题暂未启动，不影响核心链路
+- **2026-08-04 修复 litellm healthcheck**：`/metrics` 返回 404 → 改为 `/health/readiness`，现状态 healthy
+- 机器重启后已重新拉起全部 19 个核心容器，各服务状态正常
+
+## 当前待验证状态
+- ingestion 历史数据已清空（`documents`/`chunks`/`ingestion_jobs` TRUNCATE、Qdrant collections 删除、MinIO raw-documents 清空、Kafka 5 个 ingestion topic 删除重建）
+- `vector_space` 方案已落库并 commit/push
+- 下一步：用户决定从 admin portal 点 crawl，或由我手动触发一次受限 crawl，验证 indexer 能创建 `rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024` 并写入 points
+
 ## 待做 / 已知问题
 - Chunker overlap 当两元素合起来超过 chunk_size 时退化为无 overlap（每个元素独立成 chunk），可接受
 - 老文档 content_elements=NULL → 自动走 chunk_text fallback
 - 本地 embedding (MiniLM) 已删除，不再支持
 - 新增 OpenAI 兼容 provider → 只需 docker-compose 加 env var，零代码
 - 未来 email/Teams 等高更新频率数据源可新建 `vector_space: "email"` / `vector_space: "teams"` 及对应 embedding model
+- **Admin portal 重构 pending**：图形化 pipeline 编辑器、标准模块配置页、数据源合并编辑/tab 化
 
 ## PII Redaction 配置
 - 默认脱敏 `public`, `internal` 级文档（9 种实体：PERSON/EMAIL/PHONE/CREDIT_CARD/US_SSN/US_PASSPORT/IBAN_CODE/IP_ADDRESS/DATE_OF_BIRTH）
