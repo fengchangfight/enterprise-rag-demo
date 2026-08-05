@@ -350,8 +350,8 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
-	if req.Mode != "" && req.Mode != "full" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "only mode \"full\" is supported"})
+	if req.Mode != "" && req.Mode != "full" && req.Mode != "failed" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "only modes \"full\" and \"failed\" are supported"})
 		return
 	}
 

@@ -24,6 +24,11 @@ type Connector interface {
 	// Fetch retrieves a single document/resource by reference.
 	Fetch(ctx context.Context, ref models.SourceRef) (*models.RawDocument, error)
 
+	// FetchByRef retrieves a single document/resource by its source-native
+	// reference string (the value stored in documents.source_ref). This is used
+	// for re-crawling failed documents without re-discovering the source.
+	FetchByRef(ctx context.Context, ref string) (*models.RawDocument, error)
+
 	// FetchAll retrieves all documents matching the filter.
 	FetchAll(ctx context.Context, filter map[string]any) (<-chan *models.RawDocument, <-chan error)
 

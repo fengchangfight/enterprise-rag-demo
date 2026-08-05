@@ -113,6 +113,42 @@ func (c *S3Connector) Fetch(ctx context.Context, ref models.SourceRef) (*models.
 	}
 
 	key := refToKey(ref.Ref, c.bucket)
+	content, err := c.download(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+
+	return &models.RawDocument{
+		SourceRef: ref,
+		Content:   content,
+		DocID:     uuid.New(),
+	}, nil
+}
+
+// FetchByRef fetches an S3 object by its source_ref URI (s3://bucket/key).
+func (c *S3Connector) FetchByRef(ctx context.Context, ref string) (*models.RawDocument, error) {
+	if c.client == nil {
+		return nil, fmt.Errorf("not connected")
+	}
+	key := refToKey(ref, c.bucket)
+	content, err := c.download(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	name := objectName(key)
+	return &models.RawDocument{
+		SourceRef: models.SourceRef{
+			Ref:         ref,
+			Name:        name,
+			ContentType: extToMIME(name),
+			SizeBytes:   int64(len(content)),
+		},
+		Content: content,
+		DocID:   uuid.New(),
+	}, nil
+}
+
+func (c *S3Connector) download(ctx context.Context, key string) ([]byte, error) {
 	obj, err := c.client.GetObject(ctx, c.bucket, key, minio.GetObjectOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("fetching object %s: %w", key, err)
@@ -123,12 +159,7 @@ func (c *S3Connector) Fetch(ctx context.Context, ref models.SourceRef) (*models.
 	if _, err := io.Copy(&buf, obj); err != nil {
 		return nil, fmt.Errorf("reading object %s: %w", key, err)
 	}
-
-	return &models.RawDocument{
-		SourceRef: ref,
-		Content:   buf.Bytes(),
-		DocID:     uuid.New(),
-	}, nil
+	return buf.Bytes(), nil
 }
 
 func (c *S3Connector) FetchAll(ctx context.Context, filter map[string]any) (<-chan *models.RawDocument, <-chan error) {
@@ -192,20 +223,21 @@ func refToKey(ref, bucket string) string {
 }
 
 func extToMIME(key string) string {
+	lk := strings.ToLower(key)
 	switch {
-	case strings.HasSuffix(key, ".pdf"):
+	case strings.HasSuffix(lk, ".pdf"):
 		return "application/pdf"
-	case strings.HasSuffix(key, ".docx"):
+	case strings.HasSuffix(lk, ".docx"):
 		return "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-	case strings.HasSuffix(key, ".txt"):
+	case strings.HasSuffix(lk, ".txt"):
 		return "text/plain"
-	case strings.HasSuffix(key, ".md"):
+	case strings.HasSuffix(lk, ".md"):
 		return "text/markdown"
-	case strings.HasSuffix(key, ".html"):
+	case strings.HasSuffix(lk, ".html"):
 		return "text/html"
-	case strings.HasSuffix(key, ".csv"):
+	case strings.HasSuffix(lk, ".csv"):
 		return "text/csv"
-	case strings.HasSuffix(key, ".json"):
+	case strings.HasSuffix(lk, ".json"):
 		return "application/json"
 	default:
 		return "application/octet-stream"

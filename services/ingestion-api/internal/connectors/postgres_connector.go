@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -134,6 +135,57 @@ func (c *PostgresConnector) Fetch(ctx context.Context, ref models.SourceRef) (*m
 		return nil, fmt.Errorf("invalid ref metadata")
 	}
 
+	content, err := c.fetchRowJSON(ctx, tableName, rowID, columns)
+	if err != nil {
+		return nil, err
+	}
+
+	docID := uuid.New()
+	return &models.RawDocument{
+		SourceRef: ref,
+		Content:   content,
+		DocID:     docID,
+	}, nil
+}
+
+// FetchByRef fetches a PostgreSQL row by its source_ref URI
+// (pg://dbname/table/row_id).
+func (c *PostgresConnector) FetchByRef(ctx context.Context, ref string) (*models.RawDocument, error) {
+	if c.pool == nil {
+		return nil, fmt.Errorf("not connected")
+	}
+
+	tableName, rowID, err := parsePostgresRef(ref)
+	if err != nil {
+		return nil, err
+	}
+
+	columns, _ := c.config["text_columns"].([]any)
+	content, err := c.fetchRowJSON(ctx, tableName, rowID, columns)
+	if err != nil {
+		return nil, err
+	}
+
+	docID := uuid.New()
+	return &models.RawDocument{
+		SourceRef: models.SourceRef{
+			Ref:         ref,
+			Name:        fmt.Sprintf("%s.%s", tableName, rowID),
+			ContentType: "application/json",
+			SizeBytes:   int64(len(content)),
+			Metadata: map[string]any{
+				"table":     tableName,
+				"row_id":    rowID,
+				"columns":   columns,
+				"dbname":    c.config["dbname"],
+			},
+		},
+		Content: content,
+		DocID:   docID,
+	}, nil
+}
+
+func (c *PostgresConnector) fetchRowJSON(ctx context.Context, tableName, rowID string, columns []any) ([]byte, error) {
 	colList := "*"
 	if len(columns) > 0 {
 		colList = ""
@@ -155,14 +207,20 @@ func (c *PostgresConnector) Fetch(ctx context.Context, ref models.SourceRef) (*m
 		return nil, fmt.Errorf("fetch row failed: %w", err)
 	}
 
-	content, _ := json.Marshal(rowJSON)
+	return json.Marshal(rowJSON)
+}
 
-	docID := uuid.New()
-	return &models.RawDocument{
-		SourceRef: ref,
-		Content:   content,
-		DocID:     docID,
-	}, nil
+func parsePostgresRef(ref string) (tableName, rowID string, err error) {
+	// Expected format: pg://dbname/table/row_id
+	const prefix = "pg://"
+	if !strings.HasPrefix(ref, prefix) {
+		return "", "", fmt.Errorf("invalid postgres ref %q", ref)
+	}
+	parts := strings.SplitN(ref[len(prefix):], "/", 3)
+	if len(parts) != 3 {
+		return "", "", fmt.Errorf("invalid postgres ref %q", ref)
+	}
+	return parts[1], parts[2], nil
 }
 
 func (c *PostgresConnector) FetchAll(ctx context.Context, filter map[string]any) (<-chan *models.RawDocument, <-chan error) {

@@ -1,6 +1,6 @@
 """
-Indexer Worker: consumes embeddings.events (reference-only: chunk_ids +
-metadata), reads content + vectors from PostgreSQL, upserts to Qdrant.
+Indexer Worker: consumes embeddings.events (doc-level events), reads all
+chunks (content + vectors) for the document from PostgreSQL, upserts to Qdrant.
 One event = one document.
 """
 
@@ -30,6 +30,7 @@ INPUT_TOPIC = "embeddings.events"
 OUTPUT_TOPIC = "indexing.events"
 GROUP_ID = "indexer-group"
 INDEXING_THRESHOLD = int(os.getenv("INDEXING_THRESHOLD", "1000"))
+UPSERT_BATCH_SIZE = int(os.getenv("UPSERT_BATCH_SIZE", "500"))
 
 
 def safe_name(value: str) -> str:
@@ -140,7 +141,7 @@ async def main():
     await consumer.start()
 
     # Qdrant
-    qdrant = QdrantClient(url=QDRANT_URL, timeout=30)
+    qdrant = QdrantClient(url=QDRANT_URL, timeout=120)
 
     # PostgreSQL
     pg = await asyncpg.create_pool(POSTGRES_URL, min_size=2, max_size=10)
@@ -148,7 +149,6 @@ async def main():
     logger.info("Indexer worker started. Qdrant: %s", QDRANT_URL)
 
     async def process_event(event):
-        chunk_refs = event.get("chunks", [])
         doc_id = event.get("doc_id", str(uuid.uuid4()))
         tenant_id = event.get("tenant_id", str(uuid.uuid4()))
         ingestion_job_id = event.get("ingestion_job_id")
@@ -156,40 +156,33 @@ async def main():
         embedding_model = event.get("embedding_model") or "unknown"
         source_type = "unknown"
 
-        if not chunk_refs:
-            return
-
-        logger.info(
-            "Indexing doc_id=%s chunks=%d tenant=%s vector_space=%s model=%s",
-            doc_id, len(chunk_refs), tenant_id, vector_space, embedding_model,
-        )
-
-        # ── Load document source_type (not carried in the ref-only event chain) ──
+        # ── Load document source_type and authoritative chunk data from PostgreSQL ──
         async with pg.acquire() as conn:
             doc_row = await conn.fetchrow(
                 "SELECT source_type FROM documents WHERE id = $1", uuid.UUID(doc_id)
             )
-        source_type = doc_row["source_type"] if doc_row else "unknown"
-
-        # ── Load authoritative chunk data (content + embedding) from PostgreSQL ──
-        chunk_ids = [uuid.UUID(c["chunk_id"]) for c in chunk_refs]
-        async with pg.acquire() as conn:
             rows = await conn.fetch(
                 """SELECT id, content, embedding, classification, acl_tags, metadata,
                           chunk_index, token_count, vector_space, embedding_model
-                   FROM chunks WHERE id = ANY($1::uuid[])""",
-                chunk_ids,
+                   FROM chunks WHERE doc_id = $1
+                   ORDER BY chunk_index""",
+                uuid.UUID(doc_id),
             )
+        source_type = doc_row["source_type"] if doc_row else "unknown"
 
-        rows_by_id = {str(r["id"]): r for r in rows}
+        if not rows:
+            # Never skip silently: an uncounted doc leaves the job running forever.
+            logger.warning("No chunk rows found in PG for doc_id=%s, marking failed", doc_id)
+            await mark_failed(pg, doc_id, ingestion_job_id, "no chunk rows found in PostgreSQL")
+            return
 
-        # Rebuild chunks in ref order; PG columns are authoritative
+        logger.info(
+            "Indexing doc_id=%s chunks=%d tenant=%s vector_space=%s model=%s",
+            doc_id, len(rows), tenant_id, vector_space, embedding_model,
+        )
+
         chunks = []
-        for ref in chunk_refs:
-            row = rows_by_id.get(ref.get("chunk_id"))
-            if not row:
-                logger.warning("Chunk %s not found in PG, skipping", ref.get("chunk_id"))
-                continue
+        for row in rows:
             meta = row["metadata"]
             if isinstance(meta, str):
                 try:
@@ -213,12 +206,6 @@ async def main():
                 "classification": row["classification"] or "internal",
                 "acl_tags": acl_tags if isinstance(acl_tags, list) else [],
             })
-
-        if not chunks:
-            # Never skip silently: an uncounted doc leaves the job running forever.
-            logger.warning("No chunk rows found in PG for doc_id=%s, marking failed", doc_id)
-            await mark_failed(pg, doc_id, ingestion_job_id, "no chunk rows found in PostgreSQL")
-            return
 
         # Infer vector dimension from the first non-zero embedding
         vector_size = 0
@@ -248,6 +235,7 @@ async def main():
             return
 
         # Persist the target Qdrant collection name so delete/audit can find it later.
+        chunk_ids = [uuid.UUID(c["chunk_id"]) for c in chunks]
         async with pg.acquire() as conn:
             await conn.execute(
                 "UPDATE chunks SET qdrant_collection = $2 WHERE id = ANY($1::uuid[])",
@@ -304,7 +292,12 @@ async def main():
                 ),
                 wait=True,
             )
-            qdrant.upsert(collection_name=coll_name, points=points, wait=True)
+            # Batch upsert to avoid Qdrant timeout on very large documents.
+            for i in range(0, len(points), UPSERT_BATCH_SIZE):
+                batch = points[i:i + UPSERT_BATCH_SIZE]
+                qdrant.upsert(collection_name=coll_name, points=batch, wait=True)
+                logger.debug("Upserted batch %d-%d/%d for doc_id=%s",
+                             i, min(i + UPSERT_BATCH_SIZE, len(points)) - 1, len(points), doc_id)
 
         # Mark document indexed (embeddings are already in PG chunks; no
         # per-chunk writeback needed here anymore)

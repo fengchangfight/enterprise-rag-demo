@@ -102,6 +102,9 @@ ALTER TABLE chunks ADD COLUMN IF NOT EXISTS tsv tsvector
     GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
 CREATE INDEX IF NOT EXISTS idx_chunks_fts ON chunks USING GIN(tsv);
 
+-- ACL pre-filter index: speeds up `acl_tags ?| $groups` and containment checks.
+CREATE INDEX IF NOT EXISTS idx_chunks_acl_tags ON chunks USING GIN(acl_tags);
+
 -- Ingestion Jobs
 CREATE TABLE IF NOT EXISTS ingestion_jobs (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

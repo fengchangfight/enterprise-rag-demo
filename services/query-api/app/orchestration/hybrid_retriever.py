@@ -257,7 +257,11 @@ class HybridRetriever:
     # ── Sparse: BM25 via PostgreSQL ts_rank ──
 
     async def _sparse_retrieve(
-        self, query: str, tenant_id: str, top_k: int = 50
+        self,
+        query: str,
+        tenant_id: str,
+        top_k: int = 50,
+        user_groups: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """
         BM25-style retrieval via PostgreSQL full-text search.
@@ -279,8 +283,20 @@ class HybridRetriever:
                 safe_query = re.sub(r'[^\w\s]', ' ', query)
                 safe_query = ' '.join(safe_query.split())  # normalize whitespace
 
-                rows = await conn.fetch(
+                acl_filter = ""
+                params = [safe_query, tenant_id, top_k]
+                if user_groups is not None:
+                    params.append(user_groups)
+                    acl_filter = """
+                      AND (
+                          c.acl_tags IS NULL
+                          OR c.acl_tags = '[]'::jsonb
+                          OR c.acl_tags ?| $4::text[]
+                      )
                     """
+
+                rows = await conn.fetch(
+                    f"""
                     SELECT
                         c.id AS chunk_id,
                         c.doc_id,
@@ -293,12 +309,11 @@ class HybridRetriever:
                     FROM chunks c, plainto_tsquery('english', $1) query
                     WHERE c.tenant_id = $2
                       AND c.tsv @@ query
+                    {acl_filter}
                     ORDER BY rank DESC
                     LIMIT $3
                     """,
-                    safe_query,
-                    tenant_id,
-                    top_k,
+                    *params,
                 )
 
                 for row in rows:
@@ -343,6 +358,7 @@ class HybridRetriever:
         filters: dict[str, Any] | None = None,
         vector_space: str = "general",
         embedding_model: str = "zhipu-embedding-2",
+        user_groups: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """
         Dense vector retrieval via Qdrant ANN search.
@@ -365,8 +381,8 @@ class HybridRetriever:
                 "with_payload": True,
                 "score_threshold": score_threshold,
             }
+            must_filters: list[dict[str, Any]] = []
             if filters:
-                must_filters = []
                 if filters.get("classification"):
                     must_filters.append({
                         "key": "classification",
@@ -377,8 +393,27 @@ class HybridRetriever:
                         "key": "source_type",
                         "match": {"any": filters["source_type"]},
                     })
-                if must_filters:
-                    search_body["filter"] = {"must": must_filters}
+
+            if user_groups is not None:
+                # ACL pre-filter: untagged chunks are public; otherwise at least one
+                # group must match the chunk's acl_tags.
+                acl_conditions: list[dict[str, Any]] = [
+                    {"is_empty": {"key": "acl_tags"}},
+                ]
+                if user_groups:
+                    acl_conditions.append({
+                        "key": "acl_tags",
+                        "match": {"any": user_groups},
+                    })
+                must_filters.append({
+                    "min_should": {
+                        "min_count": 1,
+                        "conditions": acl_conditions,
+                    }
+                })
+
+            if must_filters:
+                search_body["filter"] = {"must": must_filters}
 
             qdrant_url = os.getenv("QDRANT_URL", "http://localhost:6334")
             dense_resp = await self._http.post(
@@ -499,6 +534,7 @@ class HybridRetriever:
         filters: dict[str, Any] | None = None,
         vector_space: str = "general",
         embedding_model: str = "zhipu-embedding-2",
+        user_groups: list[str] | None = None,
     ) -> list[RetrievedChunk]:
         """
         Hybrid retrieval with configurable fusion.
@@ -526,8 +562,9 @@ class HybridRetriever:
                 dense_top_k, filters=filters,
                 vector_space=vector_space,
                 embedding_model=embedding_model,
+                user_groups=user_groups,
             ),
-            self._sparse_retrieve(query, tenant_id, sparse_top_k),
+            self._sparse_retrieve(query, tenant_id, sparse_top_k, user_groups=user_groups),
         )
 
         # If one side returns nothing, return the other

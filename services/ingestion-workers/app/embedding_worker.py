@@ -1,7 +1,7 @@
 """
-Embedding Worker: consumes chunked.text, calls embedding-service, writes the
-vectors back to PG chunks.embedding, then publishes a reference-only event
-(chunk_ids + metadata, no content, no vectors) to embeddings.events.
+Embedding Worker: consumes chunked.text (doc-level events), reads chunks from
+PostgreSQL, calls embedding-service, writes vectors back to PG chunks.embedding,
+then publishes a lightweight doc-level event to embeddings.events.
 """
 
 import asyncio
@@ -111,49 +111,48 @@ async def main():
                 return await embed_texts(texts[:mid]) + await embed_texts(texts[mid:])
 
         async def process_event(event):
-            chunk_refs = event.get("chunks", [])
             doc_id = event.get("doc_id", str(uuid.uuid4()))
             tenant_id = event.get("tenant_id")
+            ingestion_job_id = event.get("ingestion_job_id")
             pipeline_name = event.get("pipeline_name") or event.get("payload", {}).get("pipeline_name")
-
-            if not chunk_refs:
-                # Never skip silently: an uncounted doc leaves the job running forever.
-                logger.warning("No chunks in event for doc_id=%s, marking failed", doc_id)
-                await mark_failed(pg, doc_id, event.get("ingestion_job_id"), "no chunks in event")
-                return
 
             config = await get_ingestion_config(pg, tenant_id, pipeline_name)
             batch_size = int(config["embedding"]["batch_size"])
             embedding_model = config["embedding"]["model"]
             vector_space = config.get("vector_space") or "general"
 
-            logger.info("Embedding doc_id=%s chunks=%d vector_space=%s model=%s", doc_id, len(chunk_refs), vector_space, embedding_model)
-
-            # ── Fetch chunk content + embedding from PostgreSQL ──
-            chunk_ids = [uuid.UUID(c["chunk_id"]) for c in chunk_refs]
+            # ── Fetch all chunks for this document from PostgreSQL ──
             async with pg.acquire() as conn:
                 rows = await conn.fetch(
-                    "SELECT id, content, embedding, classification, acl_tags, metadata FROM chunks WHERE id = ANY($1::uuid[])",
-                    chunk_ids,
+                    """SELECT id, chunk_index, token_count, content, embedding,
+                              classification, acl_tags, metadata
+                       FROM chunks WHERE doc_id = $1
+                       ORDER BY chunk_index""",
+                    uuid.UUID(doc_id),
                 )
-            rows_by_id = {str(r["id"]): r for r in rows}
+
+            if not rows:
+                logger.warning("No chunks in PG for doc_id=%s, marking failed", doc_id)
+                await mark_failed(pg, doc_id, ingestion_job_id, "no chunks in PostgreSQL")
+                return
+
+            logger.info(
+                "Embedding doc_id=%s chunks=%d vector_space=%s model=%s",
+                doc_id, len(rows), vector_space, embedding_model,
+            )
 
             # Rebuild chunk entries; split into new (needs embed) vs reused (already has vector)
             new_chunks = []
             reused_chunks = []
-            for ref in chunk_refs:
-                row = rows_by_id.get(ref.get("chunk_id"))
-                if not row:
-                    logger.warning("Chunk %s not found in PG, skipping", ref.get("chunk_id"))
-                    continue
-                meta = dict(ref.get("metadata") or {})
+            for row in rows:
+                meta = parse_jsonb(row["metadata"]) or {}
                 meta["classification"] = row["classification"] or meta.get("classification", "internal")
                 acl_tags = parse_jsonb(row["acl_tags"])
                 meta["acl_tags"] = acl_tags if isinstance(acl_tags, list) else meta.get("acl_tags", [])
                 entry = {
-                    "chunk_id": ref.get("chunk_id"),
-                    "chunk_index": ref.get("chunk_index", 0),
-                    "token_count": ref.get("token_count", 0),
+                    "chunk_id": str(row["id"]),
+                    "chunk_index": row["chunk_index"] or 0,
+                    "token_count": row["token_count"] or 0,
                     "metadata": meta,
                     "content": row["content"] or "",
                 }
@@ -165,8 +164,8 @@ async def main():
                     new_chunks.append(entry)
 
             if not new_chunks and not reused_chunks:
-                logger.warning("No chunk rows found in PG for doc_id=%s, marking failed", doc_id)
-                await mark_failed(pg, doc_id, event.get("ingestion_job_id"), "no chunk rows found in PostgreSQL")
+                logger.warning("No usable chunks for doc_id=%s, marking failed", doc_id)
+                await mark_failed(pg, doc_id, ingestion_job_id, "no usable chunks")
                 return
 
             if reused_chunks:
@@ -185,8 +184,7 @@ async def main():
                     all_embeddings.extend(await embed_texts(batch, model=embedding_model))
                     logger.debug(
                         "Embedded batch %d-%d/%d (%d vectors)",
-                        i, min(i + batch_size, len(texts)), len(texts),
-                        len(all_embeddings) - before,
+                        i, min(i + batch_size, len(texts)), len(texts), len(all_embeddings) - before,
                     )
                 for idx, chunk in enumerate(new_chunks):
                     if idx < len(all_embeddings):
@@ -205,34 +203,26 @@ async def main():
                         ],
                     )
 
-            # ── Publish one reference-only event per doc ──
-            # No content, no vectors, no slicing — the indexer reads
-            # everything from PostgreSQL by chunk_id.
-            all_chunks = new_chunks + reused_chunks
+            # ── Publish lightweight doc-level event ──
+            # The indexer reads authoritative chunk data (content + vectors) from PG.
             embedded_event = {
                 "event_id": str(uuid.uuid4()),
                 "event_type": "chunks_embedded",
                 "tenant_id": tenant_id,
-                "ingestion_job_id": event.get("ingestion_job_id"),
+                "ingestion_job_id": ingestion_job_id,
                 "doc_id": doc_id,
                 "timestamp": datetime.now(timezone.utc).isoformat(),
                 "vector_space": vector_space,
                 "embedding_model": embedding_model,
-                "chunks": [
-                    {
-                        "chunk_id": c["chunk_id"],
-                        "chunk_index": c["chunk_index"],
-                        "token_count": c["token_count"],
-                        "metadata": c["metadata"],
-                    }
-                    for c in all_chunks
-                ],
+                "chunk_count": len(rows),
             }
             if pipeline_name:
                 embedded_event["pipeline_name"] = pipeline_name
             await producer.send_and_wait(OUTPUT_TOPIC, embedded_event)
-            logger.info("Wrote %d new + %d reused embeddings to PG, published refs for doc_id=%s (message ~%d bytes)",
-                        len(new_chunks), len(reused_chunks), doc_id, len(json.dumps(embedded_event)))
+            logger.info(
+                "Wrote %d new + %d reused embeddings to PG, published embedded event for doc_id=%s",
+                len(new_chunks), len(reused_chunks), doc_id,
+            )
 
         try:
             async for msg in consumer:

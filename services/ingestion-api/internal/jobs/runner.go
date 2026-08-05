@@ -22,8 +22,8 @@ import (
 // RawBucket is the MinIO bucket raw documents are uploaded to.
 const RawBucket = "raw-documents"
 
-// ErrModeUnsupported is returned for ingestion modes other than "full".
-var ErrModeUnsupported = errors.New("only mode \"full\" is supported")
+// ErrModeUnsupported is returned for ingestion modes other than "full" or "failed".
+var ErrModeUnsupported = errors.New("only modes \"full\" and \"failed\" are supported")
 
 // ErrSourceBusy is returned when a job for the same source is already running.
 var ErrSourceBusy = errors.New("an ingestion job is already running for this source")
@@ -57,7 +57,7 @@ func (r *Runner) Trigger(ctx context.Context, job *models.IngestionJob, sourceTy
 	if mode == "" {
 		mode = "full"
 	}
-	if mode != "full" {
+	if mode != "full" && mode != "failed" {
 		return ErrModeUnsupported
 	}
 
@@ -69,11 +69,11 @@ func (r *Runner) Trigger(ctx context.Context, job *models.IngestionJob, sourceTy
 	r.running[sourceKey] = true
 	r.mu.Unlock()
 
-	go r.run(context.Background(), job, sourceType, sourceConfig, sourceKey, filter)
+	go r.run(context.Background(), job, sourceType, sourceConfig, sourceKey, mode, filter)
 	return nil
 }
 
-func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType string, sourceConfig map[string]any, sourceKey string, filter map[string]any) {
+func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType string, sourceConfig map[string]any, sourceKey, mode string, filter map[string]any) {
 	defer func() {
 		r.mu.Lock()
 		delete(r.running, sourceKey)
@@ -116,16 +116,33 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 		return
 	}
 
-	refs, err := conn.ListDiscover(ctx, filter)
-	if err != nil {
-		r.failJob(job.ID, fmt.Errorf("discover: %w", err))
-		return
+	var docCh <-chan *models.RawDocument
+	var errCh <-chan error
+	var totalDocs int
+
+	if mode == "failed" {
+		limit := filterLimit(filter)
+		refs, ferr := r.store.ListFailedDocumentsBySource(ctx, job.TenantID, sourceType, limit)
+		if ferr != nil {
+			r.failJob(job.ID, fmt.Errorf("failed docs lookup: %w", ferr))
+			return
+		}
+		totalDocs = len(refs)
+		docCh, errCh = r.fetchFailedRefs(ctx, conn, refs)
+	} else {
+		refs, derr := conn.ListDiscover(ctx, filter)
+		if derr != nil {
+			r.failJob(job.ID, fmt.Errorf("discover: %w", derr))
+			return
+		}
+		totalDocs = len(refs)
+		docCh, errCh = conn.FetchAll(ctx, filter)
 	}
-	if err := r.store.SetJobRunning(ctx, job.ID, len(refs)); err != nil {
+
+	if err := r.store.SetJobRunning(ctx, job.ID, totalDocs); err != nil {
 		log.Printf("job %s: failed to mark running: %v", job.ID, err)
 	}
 
-	docCh, errCh := conn.FetchAll(ctx, filter)
 	delivered := 0
 	failed := 0
 
@@ -260,6 +277,59 @@ func (r *Runner) ensureBucket(ctx context.Context) error {
 
 func sourceTypeOf(job *models.IngestionJob) string {
 	return job.SourceType
+}
+
+// fetchFailedRefs re-fetches documents by their source_ref for the "failed"
+// crawl mode. It streams results on the same channel shape as FetchAll so the
+// rest of the runner can stay agnostic.
+func (r *Runner) fetchFailedRefs(ctx context.Context, conn connectors.Connector, refs []string) (<-chan *models.RawDocument, <-chan error) {
+	docCh := make(chan *models.RawDocument, 4)
+	errCh := make(chan error, 128)
+
+	go func() {
+		defer close(docCh)
+		defer close(errCh)
+
+		for _, ref := range refs {
+			if ctx.Err() != nil {
+				errCh <- ctx.Err()
+				return
+			}
+			doc, err := conn.FetchByRef(ctx, ref)
+			if err != nil {
+				select {
+				case errCh <- fmt.Errorf("fetch %s: %w", ref, err):
+				default:
+					log.Printf("failed-crawl: error channel full, dropping error for %s: %v", ref, err)
+				}
+				continue
+			}
+			select {
+			case docCh <- doc:
+			case <-ctx.Done():
+				errCh <- ctx.Err()
+				return
+			}
+		}
+	}()
+
+	return docCh, errCh
+}
+
+func filterLimit(filter map[string]any) int {
+	switch v := filter["limit"].(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case string:
+		var n int
+		fmt.Sscanf(v, "%d", &n)
+		return n
+	}
+	return 0
 }
 
 // SourceConfigSnapshot builds the source_config snapshot stored on the job:

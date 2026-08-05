@@ -483,6 +483,38 @@ func (s *Store) GetDocument(ctx context.Context, id uuid.UUID) (*models.Document
 	return &d, nil
 }
 
+// ListFailedDocumentsBySource returns the source_ref values of documents in the
+// failed state for a given tenant and source type. limit <= 0 means no limit.
+func (s *Store) ListFailedDocumentsBySource(ctx context.Context, tenantID uuid.UUID, sourceType string, limit int) ([]string, error) {
+	query := `
+		SELECT source_ref FROM documents
+		WHERE tenant_id = $1 AND source_type = $2 AND pipeline_status = 'failed'
+		ORDER BY updated_at DESC`
+	args := []any{tenantID, sourceType}
+	if limit > 0 {
+		query += ` LIMIT $3`
+		args = append(args, limit)
+	}
+
+	rows, err := s.pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("listing failed documents: %w", err)
+	}
+	defer rows.Close()
+
+	var refs []string
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return nil, err
+		}
+		if ref != "" {
+			refs = append(refs, ref)
+		}
+	}
+	return refs, rows.Err()
+}
+
 // DeleteDocument removes a document row (chunks cascade).
 func (s *Store) DeleteDocument(ctx context.Context, id uuid.UUID) error {
 	tag, err := s.pool.Exec(ctx, `DELETE FROM documents WHERE id = $1`, id)

@@ -111,6 +111,7 @@ class GuardResult:
     reason: str = ""
     flags: list[str] = field(default_factory=list)
     rewritten_text: str | None = None
+    grounding_score: float | None = None
 
 
 class InputGuard:
@@ -233,17 +234,16 @@ class OutputGuard:
 
         if grounding_score < 0.3:
             flags.append("low_grounding")
-            return GuardResult(
-                action=GuardAction.WARN,
-                blocked=False,
-                reason="Response may contain claims not supported by retrieved documents.",
-                flags=flags,
-            )
 
         return GuardResult(
             action=GuardAction.WARN if flags else GuardAction.ALLOW,
             blocked=False,
+            reason=(
+                "Response may contain claims not supported by retrieved documents."
+                if "low_grounding" in flags else ""
+            ),
             flags=flags,
+            grounding_score=grounding_score,
         )
 
     def _estimate_grounding(self, response: str, context_chunks: list[str]) -> float:

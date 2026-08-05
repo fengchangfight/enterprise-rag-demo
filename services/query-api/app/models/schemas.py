@@ -41,10 +41,23 @@ class SourceDocument(BaseModel):
     page_number: int | None = None
 
 
+class Citation(BaseModel):
+    """A cited source referenced by [Source N] markers in the generated answer."""
+
+    index: int
+    chunk_id: UUID
+    doc_id: UUID
+    title: str
+    content_snippet: str
+    relevance_score: float
+    page_number: int | None = None
+
+
 class QueryResponse(BaseModel):
     query_id: UUID = Field(default_factory=uuid4)
     answer: str
     sources: list[SourceDocument] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 

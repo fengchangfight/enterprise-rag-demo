@@ -1,6 +1,7 @@
 """
 Chunker Worker: consumes normalized.documents (metadata only), reads content
-from PostgreSQL, chunks, stores chunks in PG, publishes references.
+from PostgreSQL, chunks, stores chunks in PG, publishes a lightweight doc-level
+event so the next stage reads chunks from PostgreSQL.
 """
 
 import asyncio
@@ -358,7 +359,10 @@ async def main():
                 uuid.UUID(doc_id),
             )
 
-        # ── Publish reference-only message ──
+        # ── Publish lightweight doc-level message ──
+        # The embedding worker reads chunk refs + content from PostgreSQL by
+        # doc_id, so we do not ship chunk lists through Kafka. This keeps messages
+        # small regardless of document size or chunk count.
         chunked_event = {
             "event_id": str(uuid.uuid4()),
             "event_type": "document_chunked",
@@ -366,14 +370,14 @@ async def main():
             "ingestion_job_id": event.get("ingestion_job_id"),
             "doc_id": doc_id,
             "timestamp": datetime.now(timezone.utc).isoformat(),
-            "chunks": chunk_refs,  # Just IDs + metadata, NOT full content
+            "chunk_count": len(chunk_refs),
         }
         if pipeline_name:
             chunked_event["pipeline_name"] = pipeline_name
 
         await producer.send_and_wait(OUTPUT_TOPIC, chunked_event)
-        logger.debug("Published %d chunk refs for doc_id=%s (message ~%d bytes)",
-                    len(chunk_refs), doc_id, len(json.dumps(chunked_event)))
+        logger.info("Published chunking complete for doc_id=%s (%d chunks)",
+                    doc_id, len(chunk_refs))
 
     try:
         async for msg in consumer:

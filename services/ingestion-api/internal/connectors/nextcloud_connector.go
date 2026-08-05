@@ -250,30 +250,84 @@ func (c *NextcloudConnector) Fetch(ctx context.Context, ref models.SourceRef) (*
 		return nil, fmt.Errorf("source ref %q has no href metadata (was it produced by ListDiscover?)", ref.Ref)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+href, nil)
+	content, _, err := c.download(ctx, href, ref.Ref)
 	if err != nil {
 		return nil, err
-	}
-	req.SetBasicAuth(c.username, c.password)
-
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("downloading %s: %w", ref.Ref, err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("downloading %s: status %d", ref.Ref, resp.StatusCode)
-	}
-
-	content, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, fmt.Errorf("reading %s: %w", ref.Ref, err)
 	}
 
 	return &models.RawDocument{
 		SourceRef: ref,
 		Content:   content,
 	}, nil
+}
+
+// FetchByRef downloads a file by its source_ref path (e.g. "Engineering/a.pdf").
+// It reconstructs the DAV href and therefore does not require metadata from
+// ListDiscover.
+func (c *NextcloudConnector) FetchByRef(ctx context.Context, ref string) (*models.RawDocument, error) {
+	if c.baseURL == "" {
+		return nil, fmt.Errorf("not connected")
+	}
+	if ref == "" {
+		return nil, fmt.Errorf("empty source ref")
+	}
+	href := c.davRoot() + "/" + strings.TrimLeft(ref, "/")
+	name := path.Base(ref)
+	content, contentType, err := c.download(ctx, href, ref)
+	if err != nil {
+		return nil, err
+	}
+	if contentType == "" {
+		contentType = extToMIME(name)
+	}
+
+	// Derive ACL tag from the longest matching configured folder prefix.
+	aclTag := ""
+	for folder, tag := range c.folders {
+		prefix := strings.Trim(folder, "/") + "/"
+		if strings.HasPrefix(strings.Trim(ref, "/")+"/", prefix) {
+			aclTag = tag
+			break
+		}
+	}
+
+	return &models.RawDocument{
+		SourceRef: models.SourceRef{
+			Ref:         ref,
+			Name:        name,
+			ContentType: contentType,
+			SizeBytes:   int64(len(content)),
+			Metadata: map[string]any{
+				"href":         href,
+				"content_type": contentType,
+				"acl_tag":      aclTag,
+			},
+		},
+		Content: content,
+	}, nil
+}
+
+func (c *NextcloudConnector) download(ctx context.Context, href, ref string) ([]byte, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, href, nil)
+	if err != nil {
+		return nil, "", err
+	}
+	req.SetBasicAuth(c.username, c.password)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, "", fmt.Errorf("downloading %s: %w", ref, err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return nil, "", fmt.Errorf("downloading %s: status %d", ref, resp.StatusCode)
+	}
+
+	content, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, "", fmt.Errorf("reading %s: %w", ref, err)
+	}
+	return content, resp.Header.Get("Content-Type"), nil
 }
 
 // FetchAll streams all documents matching the filter. Per-document download
