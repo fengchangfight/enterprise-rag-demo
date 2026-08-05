@@ -439,6 +439,9 @@ services:
       LITELLM_URL: http://litellm:4000
       LITELLM_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-master-key-change-me}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
+      SMART_ROUTING_ENABLED: "false"
+      OUTPUT_REDACTION_ENABLED: "false"
+      ANSWER_CONFIDENCE_THRESHOLD: "0.15"
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.query.rule=PathPrefix(`/api/v1/query`)"

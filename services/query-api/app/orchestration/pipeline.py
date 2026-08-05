@@ -68,6 +68,7 @@ EMBEDDING_SERVICE_URL = os.getenv("EMBEDDING_SERVICE_URL", "http://localhost:840
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "0"))  # 0 = auto-detect
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "deepseek-standard")
 RERANKER_ENABLED = os.getenv("RERANKER_ENABLED", "true").lower() == "true"
+OUTPUT_REDACTION_ENABLED = os.getenv("OUTPUT_REDACTION_ENABLED", "true").lower() == "true"
 
 
 class RAGPipeline:
@@ -359,12 +360,13 @@ class RAGPipeline:
                 )
 
             # ── Step 9: PII Redaction (with circuit breaker) ──
-            try:
-                answer = await self.resilience.circuit_breakers["presidio"].acall(
-                    self._redact, answer
-                )
-            except CircuitBreakerOpenError:
-                logger.warning("Presidio CB open — skipping PII redaction")
+            if OUTPUT_REDACTION_ENABLED:
+                try:
+                    answer = await self.resilience.circuit_breakers["presidio"].acall(
+                        self._redact, answer
+                    )
+                except CircuitBreakerOpenError:
+                    logger.warning("Presidio CB open — skipping PII redaction")
 
             # ── Step 9.5: Citation Parsing ──
             citations = self._extract_citations(answer, ranked)

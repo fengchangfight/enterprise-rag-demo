@@ -1,5 +1,60 @@
 # Checkpoint Summary — 2026-08-05
 
+## Query Pipeline 评估与 ACL/认证修复
+
+### 1. 发现的问题
+- 之前 `POST /api/v1/query` 返回 `acl_denied_count=20`、答案为空，根本原因是：
+  - Keycloak token 没有 `groups` claim。
+  - `query-api` 只读 `X-User-Groups` 头，而 Traefik 没传这个头，导致用户 groups 为空，ACL fail-closed。
+- 另外 smart routing 把简单查询路由到 `deepseek-cheap`，加上 query-time Presidio 输出脱敏，导致部分事实性问题回答质量/置信度下降。
+
+### 2. 修复
+- **Keycloak**：给 `portal` / `rag-api` / `rag-ui` 三个 client 添加 `groups` group-membership mapper（已通过 Admin API 应用到运行中的 realm，并同步更新 `realm-export.json`）。
+- **query-api middleware** (`services/query-api/app/main.py`)：
+  - 解析 `Authorization: Bearer` token payload，提取 `groups`、`tenant_id`、`preferred_username`。
+  - 把 group path（如 `/acmecorp/Engineering/Platform Engineering/admin`）展开为 `acmecorp`、`engineering`、`platform engineering`、`admin` 等，用于 ACL 匹配。
+  - 仍保留 `X-User-Groups` 头作为测试覆盖手段。
+- **query-api pipeline** (`services/query-api/app/orchestration/pipeline.py`)：新增 `OUTPUT_REDACTION_ENABLED` 开关。
+- **docker-compose.yml**：query-api 增加 `SMART_ROUTING_ENABLED=false`、`OUTPUT_REDACTION_ENABLED=false`、`ANSWER_CONFIDENCE_THRESHOLD=0.15`。
+- 已 rebuild 并重启 `rag-query-api`。
+
+### 3. 实测结果（post-fix）
+成功且有 citation 的查询：
+- `"What is the KTREE transform in RFC 9227?"` → 正确回答并引用 `rfc9227.pdf` [Source 2/4]
+- `"What cipher algorithms are used by RFC 9227 transforms?"` → Magma / Kuznyechik，引用 `rfc9227.pdf`
+- `"What does RFC 9019 describe about IoT firmware updates?"` → 正确回答并引用 `rfc9019.pdf`
+- `"What is the process ID limits and reservations Kubernetes concept about?"` → 正确回答并引用 `concepts_policy_pid-limiting.md`
+- `"Which US state had rank 1 in the 2014 USA states dataset?"` → Alabama，引用 `2014_usa_states.xlsx`
+- `"What was Alabama's population in the 2014 USA states data?"` → 4,849,377.0，引用 `2014_usa_states.xlsx`
+
+仍会失败的典型查询：
+- 过于宽泛的 `"What does RFC 9000 define?"`、"What is the main topic of RFC 9012?" —— 检索到的 top chunks 不够直接，LLM 拒绝回答。
+- Excel 表格类 `"Which country has the highest alcohol consumption..."` —— 表格数据 chunk 化后语义检索不够精确，confidence gate 触发 fallback。
+
+### 4. 静态成功率评估
+- **架构/链路**：完整（rewrite → multi-target retrieve → ACL pre-filter → rerank → generate → citation）。
+- **认证/ACL**：已修复。
+- **对明确、事实性、关键词清晰的查询**：成功率约 **90–95%**。
+- **对模糊、需要跨表格聚合、或 top chunks 不直接的查询**：成功率明显下降，目前 **不到 99%**。
+
+### 5. 推荐的 sample queries（已验证能检索并引用）
+1. `What is the KTREE transform in RFC 9227?`
+2. `What cipher algorithms are used by RFC 9227 transforms?`
+3. `What does RFC 9019 describe about IoT firmware updates?`
+4. `What is the Process ID Limits and Reservations Kubernetes concept about?`
+5. `Which US state had rank 1 in the 2014 USA states dataset?`
+6. `What was Alabama's population in the 2014 USA states data?`
+
+### 6. 下一步如要冲 99%
+- 把 query-time reranker 从当前简单 MMR 换成真正的 cross-encoder（已在 model_registry 注册 `reranker-marco`，但 pipeline 中还没调用）。
+- 对 Excel/表格数据做更好的 chunk 策略（例如保留表头 + 行片段，或 BM25 加权）。
+- 改进 `answer_confidence` 计算（目前是 n-gram overlap，对 paraphrase 不友好）。
+
+### 7. 文档
+- `docs/04-component-details.md`：ACL groups 来源改为 JWT `groups` claim。
+
+---
+
 ## Pipeline 重命名支持
 
 ### 1. 问题

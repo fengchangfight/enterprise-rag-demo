@@ -221,7 +221,7 @@ OpenFGA 已在 POC 阶段移除（判定为过度复杂）。当前采用**基�
 ### 模型
 - 每个 chunk 在 crawl 时被标记 `acl_tags`（JSONB 数组），例如 `["engineering"]`、`["legal"]`
 - 无 `acl_tags` 的 chunk 视为公开，所有用户可见
-- 用户所属 groups 来自请求中的 `X-User-Groups` 头或 `QueryRequest.user_groups`（生产环境应从 Keycloak JWT claims 获取）
+- 用户所属 groups 现在由 `query-api` 从 Keycloak JWT 的 `groups` claim 解析；也可通过 `X-User-Groups` 头或 `QueryRequest.user_groups` 覆盖，便于测试
 
 ### 权限规则
 - chunk 无 `acl_tags` → 所有人可见

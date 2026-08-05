@@ -19,6 +19,8 @@ API:
   GET  /health              — basic health check
 """
 
+import base64
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -35,6 +37,43 @@ from .models.schemas import HealthResponse
 
 # --- Initialize structured logging ---
 setup_logging()
+
+
+def _decode_jwt_payload(token: str) -> dict | None:
+    """Decode a JWT payload without verifying the signature (POC).
+
+    The upstream gateway (Traefik) passes the Bearer token; signature
+    verification is out of scope for this lightweight middleware. We only
+    need the claims to populate ACL user groups.
+    """
+    try:
+        parts = token.split(".")
+        if len(parts) != 3:
+            return None
+        payload = parts[1]
+        # Base64url decode, add padding if necessary
+        padding = 4 - len(payload) % 4
+        if padding != 4:
+            payload += "=" * padding
+        decoded = base64.urlsafe_b64decode(payload)
+        return json.loads(decoded)
+    except Exception:
+        return None
+
+
+def _expand_groups(groups: list[str] | None) -> list[str]:
+    """Expand Keycloak group paths into individual path components.
+
+    Example: ['/acmecorp/Engineering/Platform Engineering/admin']
+    -> ['acmecorp', 'engineering', 'platform engineering', 'admin']
+    """
+    expanded: set[str] = set()
+    for g in groups or []:
+        for part in g.split("/"):
+            part = part.strip()
+            if part:
+                expanded.add(part.lower())
+    return list(expanded)
 
 app = FastAPI(
     title="RAG Query API — Enterprise Edition",
@@ -53,19 +92,36 @@ LITELLM_URL = os.getenv("LITELLM_URL", "http://localhost:4000")
 
 @app.middleware("http")
 async def correlation_middleware(request: Request, call_next):
-    """Inject correlation context into every request."""
-    # POC: group membership arrives via the X-User-Groups header
-    # (comma-separated); production should derive it from Keycloak JWT claims.
-    user_groups = [
-        g.strip()
+    """Inject correlation context into every request.
+
+    User groups are derived from the Keycloak JWT `groups` claim when an
+    Authorization header is present; they can be overridden or supplemented
+    via the X-User-Groups header (comma-separated) for testing.
+    """
+    token_groups: list[str] = []
+    token_tenant: str | None = None
+    token_user: str | None = None
+
+    auth = request.headers.get("Authorization", "")
+    if auth.lower().startswith("bearer "):
+        claims = _decode_jwt_payload(auth[7:].strip())
+        if claims:
+            token_groups = _expand_groups(claims.get("groups"))
+            token_tenant = claims.get("tenant_id")
+            token_user = claims.get("preferred_username")
+
+    header_groups = [
+        g.strip().lower()
         for g in request.headers.get("X-User-Groups", "").split(",")
         if g.strip()
     ]
+    user_groups = list(set(token_groups) | set(header_groups))
+
     ctx = RequestContext(
         request_id=request.headers.get("X-Request-Id", str(uuid.uuid4())),
         trace_id=request.headers.get("X-Trace-Id", str(uuid.uuid4())),
-        user_id=request.headers.get("X-User-Id", "anonymous"),
-        tenant_id=request.headers.get("X-Tenant-Id", "unknown"),
+        user_id=request.headers.get("X-User-Id") or token_user or "anonymous",
+        tenant_id=request.headers.get("X-Tenant-Id") or token_tenant or "unknown",
         user_groups=user_groups,
         ip_address=request.client.host if request.client else "",
         user_agent=request.headers.get("User-Agent", ""),
