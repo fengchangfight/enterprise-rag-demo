@@ -185,7 +185,19 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
   }
   ```
 
-### 6. 金丝雀模型升级流程（方案 A）
+### 6. 全链路 Query 验证
+
+修复 single-target 时 cross-collection RRF 把 per-target 分数压到 ~0.016 的问题后，query pipeline 已能基于检索到的文档生成带引用的答案。
+
+实测 `POST /api/v1/query`：
+- Query: `"What is the KTREE transform in RFC 9227?"`
+- 返回完整答案，正确引用 RFC 9227 中的 KTREE transforms（IDs 32-35）
+- `retrieval_confidence`: 0.79+，`answer_confidence`: 通过
+- `citations` 包含 [Source 2] / [Source 4]，对应正确 chunk
+
+说明检索 → 重排 → LLM 生成 → citation 解析 全链路已跑通。
+
+### 7. 金丝雀模型升级流程（方案 A）
 
 为避免自动推导把未验证的模型直接拉进 query fusion，新增 `pipeline_config.query_enabled` 开关：
 
