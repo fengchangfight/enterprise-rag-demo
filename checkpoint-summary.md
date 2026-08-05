@@ -23,6 +23,10 @@
 ### 5. 文档
 - `docs/03-api-design.md` 补充 `POST /pipelines/:id/rename`。
 
+### 6. Commit / Push
+- Commit: `b24a31a`
+- 已 push 到 `origin master`
+
 ---
 
 ## Ingestion/Query Pipeline 区分清理 + 删除/New 功能
