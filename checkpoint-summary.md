@@ -20,15 +20,20 @@
   - 从简单 5+ 字符 unigram overlap 改为混合信号：unigram + bigram overlap（按词 specificity 加权）+ 数字/实体精确匹配 + context coverage。
   - 对 paraphrase 和表格问答更友好，降低误拒率。
 - **基础设施**
-  - `infrastructure/docker-compose.yml`：新增 `reranker-service`（384M 内存限制）、`reranker_model_cache` 卷、query-api 增加 `RERANKER_SERVICE_URL`。
+  - `infrastructure/docker-compose.yml`：新增 `reranker-service`（1536M 内存限制，模型加载需要 >384M）、`reranker_model_cache` 卷、query-api 增加 `RERANKER_SERVICE_URL`。
   - 内存预算注释更新为包含 reranker 服务。
 
 ### 2. 文档
 - `docs/04-component-details.md`：新增 Reranker Service 章节，更新 Chunker Worker 描述，更新 Query API Orchestration 组件列表。
 
 ### 3. 验证状态
-- 镜像构建中；构建完成后需重启 `rag-query-api`、`rag-reranker-service`、worker 容器并重新测试 sample queries。
-- 表格 chunk 策略生效于**新 crawl** 的文档；已存在的索引不会自动变更。
+- `rag-reranker-service` 已构建并启动；模型从宿主机预下载后挂载到命名卷 `reranker_model_cache`，首次加载后后续请求约 1–3s。
+- `rag-query-api` 已重启并验证 reranker 调用：日志中出现 `Cross-encoder rerank: ...` 且无 fallback。
+- 示例查询验证：
+  - ✅ `"What is HPKE and what does RFC 9180 define?"` → 正确回答并引用 `rfc9180.pdf` [Source 1]；retrieval_confidence=0.9438, answer_confidence=0.9167。
+  - ✅ `"What are the main components of the HPKE key schedule?"` → 正确回答并引用 `rfc9180.pdf` [Source 2]；retrieval_confidence=0.6607, answer_confidence=0.375。
+- 表格类查询（如 Alabama population）仍受限于**旧索引中的表格 chunk 格式**；表格 chunk 策略优化仅对**新 crawl** 的文档生效，已存在的索引不会自动变更。重 crawl 后可验证表格问答。
+- 已 commit & push：`f4aa70a` feat(query): add cross-encoder reranker service and improve retrieval confidence。
 
 ---
 
