@@ -407,7 +407,8 @@ function renderSources() {
     var busy = !!running[sid];
     var crawlBtn = busy
       ? '<button class="btn sm" disabled title="A crawl job is already running for this source">Running…</button> '
-      : '<button class="btn sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this)">Crawl</button> ';
+      : '<button class="btn sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this)">Crawl</button> ' +
+        '<button class="btn secondary sm" onclick="triggerCrawl(\'' + esc(sid) + '\', this, 10)">Crawl 10</button> ';
     return '<tr>' +
       '<td>' + esc(s.name) + '</td>' +
       '<td>' + esc(s.source_type) + '</td>' +
@@ -427,14 +428,18 @@ async function deleteSource(id) {
     loadSources();
   } catch (e) { showError(e.message); }
 }
-async function triggerCrawl(sourceId, btn) {
+async function triggerCrawl(sourceId, btn, limit) {
   btn.disabled = true;
   try {
-    var job = await api('POST', '/ingest', {
+    var body = {
       tenant_id: state.tenantId,
       source_id: sourceId,
       mode: 'full'
-    });
+    };
+    if (limit && limit > 0) {
+      body.filter = { limit: limit };
+    }
+    var job = await api('POST', '/ingest', body);
     addJob(job.ingestion_job_id);
     // Seed the placeholder job entry with the source id so the button
     // disables immediately, before the first poll returns source_config.
