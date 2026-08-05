@@ -496,7 +496,7 @@ GET    /api/v1/retrieval-targets                        # List searchable (vecto
     "generator": {
       "model_name": "deepseek-standard",
       "prompt_name": "default-rag-system",
-      "fallback_model": "gpt-4o-fallback",
+      "fallback_model": "deepseek-standard",
       "fallback_conditions": { "max_latency_ms": 30000, "max_retries": 2 }
     }
   }

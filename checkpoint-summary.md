@@ -1,5 +1,18 @@
 # Checkpoint Summary — 2026-08-05
 
+## 移除 GPT-4o 模型支持
+
+- 从 `infrastructure/postgres/init/003-seed.sql` 删除 `gpt-4o-fallback` model 注册。
+- 从 `default-pipeline` 与 `default-query` 的 `generator` 配置中删除 `fallback_model` / `fallback_conditions`。
+- `infrastructure/litellm/config.yaml` 删除 `gpt-4o-fallback` entry。
+- `services/query-api/app/routing/router.py`：premium tier 默认改为 `deepseek-standard`（不再指向 `gpt-4o-fallback`）。
+- 文档清理：`docs/01-architecture.md`、`docs/04-component-details.md`、`docs/05-deployment.md`、`docs/06-evaluation.md`、`docs/03-api-design.md` 中相关 fallback/gpt-4o 描述改为 DeepSeek-only。
+- 环境变量：`infrastructure/.env.example`、`docker-compose.yml`、`docker-compose.prod.yml` 删除 `OPENAI_API_KEY`（`ANTHROPIC_API_KEY` 保留但当前未使用）。
+- 运行时 DB：删除 `model_registry` 中 `gpt-4o-fallback` 行；清理 `pipeline_registry` 中所有含该 fallback 的 generator 配置。
+- `rag-litellm` 已重启，配置生效。
+
+---
+
 ## Pipeline 数据模型 + Admin UI 重构
 
 ### 1. 设计变更

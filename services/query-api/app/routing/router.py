@@ -3,9 +3,9 @@ Smart Query Router — classifies queries by complexity and routes to
 appropriate model tier. Saves cost by sending simple queries to cheap models.
 
 Tiers:
-  cheap    — ollama:deepseek-r1:1.5b  (~0 tokens cost, fast, good for lookup)
-  standard — ollama:deepseek-r1:8b    (balanced)
-  premium  — ollama:deepseek-r1:70b or cloud gpt-4o (complex reasoning)
+  cheap    — deepseek-cheap  (low cost, fast, good for lookup)
+  standard — deepseek-standard (balanced)
+  premium  — deepseek-standard (complex reasoning; can be overridden with a larger model)
 
 Classification heuristics (lightweight, no LLM call):
   1. Query length: <5 words → probably simple lookup
@@ -32,7 +32,7 @@ ROUTING_ENABLED = os.getenv("SMART_ROUTING_ENABLED", "true").lower() == "true"
 ROUTING_MODELS = {
     "cheap": os.getenv("ROUTING_MODEL_CHEAP", "deepseek-cheap"),
     "standard": os.getenv("ROUTING_MODEL_STANDARD", "deepseek-standard"),
-    "premium": os.getenv("ROUTING_MODEL_PREMIUM", "gpt-4o-fallback"),
+    "premium": os.getenv("ROUTING_MODEL_PREMIUM", "deepseek-standard"),
 }
 
 # Complexity features

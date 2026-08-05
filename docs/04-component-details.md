@@ -290,18 +290,10 @@ model_list:
       rpm: 30
       timeout: 120
 
-  # Optional: cloud fallback
-  - model_name: gpt-4o-fallback
-    litellm_params:
-      model: gpt-4o
-      api_key: ${OPENAI_API_KEY}
-
 router_settings:
   routing_strategy: "latency-based-routing"
   allowed_fails: 3
   num_retries: 2
-  fallbacks:
-    - deepseek-small: ["deepseek-large", "gpt-4o-fallback"]
 
 litellm_settings:
   drop_params: true
@@ -315,7 +307,7 @@ litellm_settings:
 
 ### Fallback Chain:
 ```
-deepseek-small → deepseek-large → gpt-4o-fallback
+deepseek-small → deepseek-large → deepseek-standard
 ```
 Each step tried if previous fails (timeout, OOM, 5xx).
 

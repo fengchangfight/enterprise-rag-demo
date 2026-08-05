@@ -328,7 +328,7 @@ PostgreSQL: tenant_id on every table + Row-Level Security (RLS in prod)
 | Qdrant | Node down | Single node, restart policy | Qdrant cluster (raft) |
 | PostgreSQL | Connection lost | Connection pool + retry | Patroni HA, read replicas |
 | Embedding Service | Timeout | Retry with backoff (3x) | HA replicas + circuit breaker |
-| DeepSeek API | Rate limit / timeout | LiteLLM fallback to GPT-4o | Multi-provider routing |
+| DeepSeek API | Rate limit / timeout | LiteLLM fallback to another DeepSeek model | Multi-provider routing |
 | Worker crash | Consumer group rebalance | Redpanda auto-rebalance | K8s HPA |
 | DLQ | Poison message | DLQ topic + alert | DLQ + remediation automation |
 

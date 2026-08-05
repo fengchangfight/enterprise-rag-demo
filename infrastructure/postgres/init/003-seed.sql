@@ -21,9 +21,7 @@ INSERT INTO model_registry (tenant_id, model_name, model_type, provider, model_i
     ('00000000-0000-0000-0000-000000000001', 'zhipu-embedding-2', 'embedding', 'zhipuai', 'embedding-2',
      '{"dimensions": 1024, "normalize": true}', 0.0),
     ('00000000-0000-0000-0000-000000000001', 'cross-encoder/ms-marco-MiniLM-L-6-v2', 'reranker', 'sentence-transformers', 'cross-encoder/ms-marco-MiniLM-L-6-v2',
-     '{"top_k": 5}', 0.0),
-    ('00000000-0000-0000-0000-000000000001', 'gpt-4o-fallback', 'generation', 'openai', 'gpt-4o',
-     '{"temperature": 0.3, "max_tokens": 4096, "via": "litellm"}', 0.01)
+     '{"top_k": 5}', 0.0)
 ON CONFLICT (tenant_id, model_name) DO NOTHING;
 
 -- Register default prompt
@@ -59,9 +57,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, descript
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {
          "model_name": "deepseek-standard",
-         "prompt_name": "default-rag-system",
-         "fallback_model": "gpt-4o-fallback",
-         "fallback_conditions": {"max_latency_ms": 30000, "max_retries": 2}
+         "prompt_name": "default-rag-system"
        },
        "redaction": {
          "enabled": true,
@@ -155,9 +151,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, descript
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {
          "model_name": "deepseek-standard",
-         "prompt_name": "default-rag-system",
-         "fallback_model": "gpt-4o-fallback",
-         "fallback_conditions": {"max_latency_ms": 30000, "max_retries": 2}
+         "prompt_name": "default-rag-system"
        },
        "redaction": {
          "enabled": true,

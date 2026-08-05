@@ -162,7 +162,7 @@ class EvalRunner:
 ```bash
 # LLM A: deepseek-r1:8b (local)
 # LLM B: llama3:8b (local)
-# LLM C: gpt-4o (cloud, via LiteLLM)
+# LLM C: deepseek-v4-pro (cloud, via LiteLLM)
 
 # Run eval, compare faithfulness + answer correctness + latency
 ```

@@ -78,13 +78,9 @@ model_list:
       model: deepseek/deepseek-v4-pro
       api_key: ${DEEPSEEK_API_KEY}
 
-  - model_name: gpt-4o-fallback    # Fallback if DeepSeek is down
-    litellm_params:
-      model: gpt-4o
-      api_key: ${OPENAI_API_KEY}
 ```
 
-Smart router classifies queries: simple → deepseek-chat, standard → deepseek-v4-pro, complex → gpt-4o.
+Smart router classifies queries: simple → deepseek-chat, standard → deepseek-v4-pro, complex → deepseek-v4-pro.
 
 ## Data Persistence
 
