@@ -665,16 +665,25 @@ class RAGPipeline:
         results = await asyncio.gather(*(_search_target(t) for t in targets))
         chunks_by_target = {key: chunks for key, chunks in results}
 
-        cross_fusion = (pipeline_config or {}).get("retrieval", {}).get("cross_collection_fusion") or {}
-        method = cross_fusion.get("method", "rrf")
-        k = cross_fusion.get("k", 60)
-        weights = {target.collection_suffix: target.weight for target in targets}
-
-        fused = fuse_cross_collection(chunks_by_target, method=method, k=k, weights=weights)
-        logger.info(
-            "Multi-target retrieve: targets=%d fused_chunks=%d method=%s",
-            len(targets), len(fused), method,
-        )
+        # Single target: preserve the per-target fusion scores. Re-running RRF
+        # here would collapse scores to ~1/k and break the confidence gate.
+        if len(targets) == 1:
+            key = targets[0].collection_suffix
+            fused = list(chunks_by_target.get(key, []))
+            logger.info(
+                "Single-target retrieve: target=%s chunks=%d",
+                key, len(fused),
+            )
+        else:
+            cross_fusion = (pipeline_config or {}).get("retrieval", {}).get("cross_collection_fusion") or {}
+            method = cross_fusion.get("method", "rrf")
+            k = cross_fusion.get("k", 60)
+            weights = {target.collection_suffix: target.weight for target in targets}
+            fused = fuse_cross_collection(chunks_by_target, method=method, k=k, weights=weights)
+            logger.info(
+                "Multi-target retrieve: targets=%d fused_chunks=%d method=%s",
+                len(targets), len(fused), method,
+            )
         return fused[: fusion_config.final_k], targets
 
     async def _rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
