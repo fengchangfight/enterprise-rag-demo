@@ -16,6 +16,7 @@ Smart routing:
   - Simple lookups: 1.5B model. Complex reasoning: 8B/70B model.
 """
 
+import asyncio
 import json
 import logging
 import os
@@ -46,7 +47,8 @@ from ..models.schemas import (
     RetrievedChunk,
     SourceDocument,
 )
-from ..orchestration.hybrid_retriever import FusionConfig, HybridRetriever
+from ..orchestration.hybrid_retriever import FusionConfig, HybridRetriever, fuse_cross_collection
+from ..registry import PipelineRegistryStore, RetrievalTarget
 from ..resilience.resilience import (
     CircuitBreakerOpenError,
     DegradationLevel,
@@ -89,6 +91,7 @@ class RAGPipeline:
         self.resilience = get_resilience()
         self.router = QueryRouter()
         self.hybrid_retriever = HybridRetriever()
+        self.registry_store = PipelineRegistryStore()
 
     async def check_ready(self) -> bool:
         """Check critical dependencies are reachable."""
@@ -175,14 +178,23 @@ class RAGPipeline:
             # ── Step 1: Rewrite ──
             rewritten = await self._rewrite(req.query)
 
-            # ── Step 2: Hybrid Retrieve (BM25+dense, with circuit breaker) ──
-            pipeline_params = req.params if hasattr(req, "params") and req.params else {}
+            # ── Step 2: Load query pipeline and resolve retrieval targets ──
+            pipeline_config = await self.registry_store.get_pipeline_config(
+                tenant_id_str,
+                str(req.pipeline_id) if req.pipeline_id else None,
+            ) or {}
+            pipeline_params = self._merge_params(req.params, pipeline_config)
+
+            # ── Step 3: Multi-Target Hybrid Retrieve (BM25+dense per collection) ──
+            retrieval_targets: list[RetrievalTarget] = []
             try:
-                chunks = await self.resilience.circuit_breakers["qdrant"].acall(
-                    self._retrieve, rewritten, req.tenant_id, req.filters, pipeline_params, user_groups
+                chunks, retrieval_targets = await self.resilience.circuit_breakers["qdrant"].acall(
+                    self._multi_retrieve,
+                    rewritten, req.tenant_id, pipeline_config, req.filters, pipeline_params, user_groups,
                 )
             except CircuitBreakerOpenError:
                 chunks = []
+                retrieval_targets = []
                 logger.warning("Qdrant circuit breaker OPEN — returning empty retrieval")
 
             # ── Step 3: ACL Filter ──
@@ -204,6 +216,11 @@ class RAGPipeline:
                         "retrieval_count": len(chunks),
                         "acl_denied_count": acl_denied,
                         "latency_ms": round(latency_ms, 2),
+                        "retrieval_targets": [
+                            {"vector_space": t.vector_space, "embedding_model": t.embedding_model}
+                            for t in retrieval_targets
+                        ],
+                        "collections_searched": [t.collection_suffix for t in retrieval_targets],
                     },
                 )
 
@@ -235,7 +252,15 @@ class RAGPipeline:
                 )
                 return self._build_response(
                     uuid.uuid4(), answer, ranked, chunks, authorized, acl_denied, True, guard_report,
-                    {"cache_similarity": round(cache_result.match_similarity, 4), "latency_ms": round(latency_ms, 2)},
+                    {
+                        "cache_similarity": round(cache_result.match_similarity, 4),
+                        "latency_ms": round(latency_ms, 2),
+                        "retrieval_targets": [
+                            {"vector_space": t.vector_space, "embedding_model": t.embedding_model}
+                            for t in retrieval_targets
+                        ],
+                        "collections_searched": [t.collection_suffix for t in retrieval_targets],
+                    },
                     citations=citations,
                 )
 
@@ -325,6 +350,11 @@ class RAGPipeline:
                         "guard": guard_report.summary,
                         "degradation_level": degradation.name,
                         "latency_ms": round(latency_ms, 2),
+                        "retrieval_targets": [
+                            {"vector_space": t.vector_space, "embedding_model": t.embedding_model}
+                            for t in retrieval_targets
+                        ],
+                        "collections_searched": [t.collection_suffix for t in retrieval_targets],
                     },
                 )
 
@@ -389,6 +419,11 @@ class RAGPipeline:
                     "prompt_tokens": len("\n".join(context)) // 4,
                     "completion_tokens": len(answer) // 4,
                     "latency_ms": round(latency_ms, 2),
+                    "retrieval_targets": [
+                        {"vector_space": t.vector_space, "embedding_model": t.embedding_model}
+                        for t in retrieval_targets
+                    ],
+                    "collections_searched": [t.collection_suffix for t in retrieval_targets],
                 },
                 citations=citations,
             )
@@ -397,14 +432,22 @@ class RAGPipeline:
 
     async def retrieve(self, req: QueryRequest) -> list[RetrievedChunk]:
         rewritten = await self._rewrite(req.query)
-        pipeline_params = req.params if hasattr(req, "params") and req.params else {}
         user_id = getattr(req, "user_id", "anonymous")
         # Same group resolution as execute(): request field > X-User-Groups header
         # (POC; production should use Keycloak JWT claims).
         ctx = get_context()
         user_groups = req.user_groups or (ctx.user_groups if ctx else None) or None
-        chunks = await self._retrieve(
-            rewritten, req.tenant_id, req.filters, pipeline_params, user_groups
+        tenant_id_str = str(req.tenant_id)
+
+        # Load query pipeline config and resolve multi-collection targets.
+        pipeline_config = await self.registry_store.get_pipeline_config(
+            tenant_id_str,
+            str(req.pipeline_id) if req.pipeline_id else None,
+        ) or {}
+        pipeline_params = self._merge_params(req.params, pipeline_config)
+
+        chunks = await self._multi_retrieve(
+            rewritten, req.tenant_id, pipeline_config, req.filters, pipeline_params, user_groups
         )
         return await self.acl.filter_chunks(user_id, chunks, user_groups=user_groups)
 
@@ -507,6 +550,132 @@ class RAGPipeline:
             fusion_config.method, len(chunks),
         )
         return chunks
+
+    # ================================================================
+    # Multi-Target Retrieval
+    # ================================================================
+
+    def _merge_params(
+        self, req_params: dict[str, Any], pipeline_config: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Merge request-level params over pipeline config defaults."""
+        merged: dict[str, Any] = {}
+        if pipeline_config:
+            merged.update(pipeline_config.get("retriever", {}) or {})
+            merged.update(pipeline_config.get("params", {}) or {})
+        if req_params:
+            # Deep-merge retriever sub-dicts to avoid overwriting the whole block.
+            merged_retriever = merged.get("retriever", {})
+            req_retriever = req_params.get("retriever", {})
+            if req_retriever:
+                merged_retriever = {**merged_retriever, **req_retriever}
+                for key in ("dense", "sparse", "fusion"):
+                    if key in req_retriever and key in merged_retriever:
+                        merged_retriever[key] = {
+                            **merged_retriever.get(key, {}),
+                            **req_retriever[key],
+                        }
+            merged = {**merged, **req_params, "retriever": merged_retriever}
+        return merged
+
+    async def _resolve_retrieval_targets(
+        self, tenant_id: str, pipeline_config: dict[str, Any]
+    ) -> list[RetrievalTarget]:
+        """Resolve retrieval targets from pipeline config or ingestion pipelines."""
+        configured = pipeline_config.get("retrieval", {}).get("targets") if pipeline_config else None
+        return await self.registry_store.validate_and_resolve_targets(tenant_id, configured)
+
+    async def _embed_for_targets(
+        self, query: str, targets: list[RetrievalTarget]
+    ) -> dict[str, list[float]]:
+        """Generate query embeddings for each unique embedding model in targets."""
+        unique_models = sorted({t.embedding_model for t in targets})
+        vectors_by_model: dict[str, list[float]] = {}
+
+        async def _fetch(model: str) -> None:
+            try:
+                resp = await self.http.post(
+                    f"{EMBEDDING_SERVICE_URL}/embed",
+                    params={"text": query, "normalize": "true", "model": model},
+                )
+                resp.raise_for_status()
+                vectors_by_model[model] = resp.json()["embeddings"][0]
+            except Exception as e:
+                logger.error("Query embedding failed for model %s: %s", model, e)
+                vectors_by_model[model] = [0.0] * EMBEDDING_DIM
+
+        await asyncio.gather(*(_fetch(m) for m in unique_models))
+        return vectors_by_model
+
+    async def _multi_retrieve(
+        self,
+        query: str,
+        tenant_id: uuid.UUID,
+        pipeline_config: dict[str, Any],
+        filters: Any,
+        pipeline_params: dict[str, Any] | None,
+        user_groups: list[str] | None,
+    ) -> tuple[list[RetrievedChunk], list[RetrievalTarget]]:
+        """
+        Retrieve across multiple (vector_space, embedding_model) collections and
+        fuse the results.
+
+        Returns the fused chunks plus the list of targets that were searched,
+        so callers can surface retrieval provenance in response metadata.
+        """
+        tenant_id_str = str(tenant_id)
+        targets = await self._resolve_retrieval_targets(tenant_id_str, pipeline_config)
+        if not targets:
+            return [], []
+
+        vectors_by_model = await self._embed_for_targets(query, targets)
+
+        # Extract metadata filters
+        filter_dict: dict[str, Any] = {}
+        if filters and hasattr(filters, "classification") and filters.classification:
+            filter_dict["classification"] = filters.classification
+        if filters and hasattr(filters, "source_type") and filters.source_type:
+            filter_dict["source_type"] = filters.source_type
+
+        fusion_config = FusionConfig()
+        if pipeline_params:
+            fusion_dict = pipeline_params.get("retriever", {}).get("fusion", {})
+            fusion_config = FusionConfig.from_dict(fusion_dict)
+
+        acl_groups = user_groups if ACL_ENABLED else None
+        dense_top_k = pipeline_params.get("retriever", {}).get("dense", {}).get("top_k", 50) if pipeline_params else 50
+        sparse_top_k = pipeline_params.get("retriever", {}).get("sparse", {}).get("top_k", 50) if pipeline_params else 50
+
+        async def _search_target(target: RetrievalTarget) -> tuple[str, list[RetrievedChunk]]:
+            query_vector = vectors_by_model.get(target.embedding_model) or [0.0] * EMBEDDING_DIM
+            chunks = await self.hybrid_retriever.retrieve(
+                query=query,
+                query_vector=query_vector,
+                tenant_id=tenant_id_str,
+                fusion=fusion_config,
+                dense_top_k=dense_top_k,
+                sparse_top_k=sparse_top_k,
+                filters=filter_dict if filter_dict else None,
+                vector_space=target.vector_space,
+                embedding_model=target.embedding_model,
+                user_groups=acl_groups,
+            )
+            return target.collection_suffix, chunks
+
+        results = await asyncio.gather(*(_search_target(t) for t in targets))
+        chunks_by_target = {key: chunks for key, chunks in results}
+
+        cross_fusion = (pipeline_config or {}).get("retrieval", {}).get("cross_collection_fusion") or {}
+        method = cross_fusion.get("method", "rrf")
+        k = cross_fusion.get("k", 60)
+        weights = {target.collection_suffix: target.weight for target in targets}
+
+        fused = fuse_cross_collection(chunks_by_target, method=method, k=k, weights=weights)
+        logger.info(
+            "Multi-target retrieve: targets=%d fused_chunks=%d method=%s",
+            len(targets), len(fused), method,
+        )
+        return fused[: fusion_config.final_k], targets
 
     async def _rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
         if not chunks:
@@ -662,6 +831,7 @@ Answer:"""
         await self.http.aclose()
         await self.generator.close()
         await self.acl.close()
+        await self.registry_store.close()
         await self.cache.close()
         await self.hybrid_retriever.close()
 

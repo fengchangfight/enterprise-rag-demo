@@ -97,4 +97,7 @@ async def startup():
 @app.on_event("shutdown")
 async def shutdown():
     import logging
+    from .api.routes import _pipeline
     logging.getLogger(__name__).info("Query API shutting down")
+    if _pipeline is not None:
+        await _pipeline.close()

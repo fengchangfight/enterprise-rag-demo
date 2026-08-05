@@ -609,3 +609,69 @@ class HybridRetriever:
         await self._http.aclose()
         if self._pg:
             await self._pg.close()
+
+
+def fuse_cross_collection(
+    chunks_by_target: dict[str, list[RetrievedChunk]],
+    method: str = "rrf",
+    k: int = 60,
+    weights: dict[str, float] | None = None,
+) -> list[RetrievedChunk]:
+    """
+    Fuse ranked chunk lists from multiple vector spaces / embedding models.
+
+    Args:
+        chunks_by_target: mapping from target key (e.g. "general/zhipu-embedding-2")
+            to a ranked list of RetrievedChunk for that target.
+        method: "rrf" or "weighted_score".
+        k: RRF constant. Lower k gives more weight to top ranks.
+        weights: per-target weight multiplier. Defaults to 1.0 for every target.
+
+    Returns:
+        Deduplicated, globally ranked list of RetrievedChunk.
+    """
+    weights = weights or {}
+    merged: dict[uuid.UUID, RetrievedChunk] = {}
+
+    if method == "rrf":
+        for target_key, chunks in chunks_by_target.items():
+            target_weight = weights.get(target_key, 1.0)
+            for rank, chunk in enumerate(chunks):
+                score = target_weight * (1.0 / (k + rank))
+                existing = merged.get(chunk.chunk_id)
+                if existing is None:
+                    # Copy so we don't mutate the original list
+                    merged[chunk.chunk_id] = RetrievedChunk(
+                        chunk_id=chunk.chunk_id,
+                        doc_id=chunk.doc_id,
+                        content=chunk.content,
+                        title=chunk.title,
+                        page_number=chunk.page_number,
+                        classification=chunk.classification,
+                        acl_tags=list(chunk.acl_tags),
+                        score=score,
+                    )
+                else:
+                    existing.score += score
+    else:
+        # weighted_score
+        for target_key, chunks in chunks_by_target.items():
+            target_weight = weights.get(target_key, 1.0)
+            for chunk in chunks:
+                score = target_weight * chunk.score
+                existing = merged.get(chunk.chunk_id)
+                if existing is None:
+                    merged[chunk.chunk_id] = RetrievedChunk(
+                        chunk_id=chunk.chunk_id,
+                        doc_id=chunk.doc_id,
+                        content=chunk.content,
+                        title=chunk.title,
+                        page_number=chunk.page_number,
+                        classification=chunk.classification,
+                        acl_tags=list(chunk.acl_tags),
+                        score=score,
+                    )
+                else:
+                    existing.score += score
+
+    return sorted(merged.values(), key=lambda c: c.score, reverse=True)
