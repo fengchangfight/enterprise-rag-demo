@@ -77,6 +77,21 @@ def get_classification(payload: dict) -> str:
     return metadata.get("classification", "internal").lower()
 
 
+def strip_nulls(obj):
+    """Recursively remove NUL bytes from strings inside JSON-serializable structures.
+
+    PostgreSQL TEXT / JSONB reject \\u0000, so every value that ends up in PG must
+    pass through this before json.dumps().
+    """
+    if isinstance(obj, str):
+        return obj.replace("\x00", "")
+    if isinstance(obj, dict):
+        return {k: strip_nulls(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [strip_nulls(v) for v in obj]
+    return obj
+
+
 async def parse_content(
     http: httpx.AsyncClient,
     content_raw: str,
@@ -280,21 +295,27 @@ async def main():
                 doc_uuid = uuid.UUID(doc_id) if len(doc_id) == 36 else uuid.uuid4()
                 tenant_uuid = uuid.UUID(tenant_id) if tenant_id and len(tenant_id) == 36 else None
 
+                # Sanitize every text/JSON field before it hits PostgreSQL
+                title = strip_nulls(payload.get("title", payload.get("metadata", {}).get("title", "Untitled")))
+                source_ref = strip_nulls(payload.get("source_ref", ""))
+                metadata_json = json.dumps(strip_nulls(payload.get("metadata", {})))
+                acl_json = json.dumps(strip_nulls(payload.get("acl", {})))
+                elements_json = json.dumps(strip_nulls(elements)) if elements else None
+
                 await pg.execute(
                     """
                     INSERT INTO documents (id, tenant_id, source_type, source_ref, content_type,
                         title, content_text, content_elements, language, classification, pipeline_status, metadata, acl)
                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'normalized', $11, $12)
                     ON CONFLICT (id) DO UPDATE SET
-                        content_text = $7, content_elements = $8, pipeline_status = 'normalized', updated_at = NOW()
+                        title = $6, content_text = $7, content_elements = $8,
+                        metadata = $11, acl = $12, pipeline_status = 'normalized', updated_at = NOW()
                     """,
                     doc_uuid, tenant_uuid, source_type,
-                    payload.get("source_ref", ""), content_type,
-                    payload.get("title", payload.get("metadata", {}).get("title", "Untitled")),
-                    text, json.dumps(elements) if elements else None,
+                    source_ref, content_type,
+                    title, text, elements_json,
                     payload.get("language", "en"), classification,
-                    json.dumps(payload.get("metadata", {})),
-                    json.dumps(payload.get("acl", {})),
+                    metadata_json, acl_json,
                 )
             except Exception as e:
                 logger.exception("Normalizer failed for doc_id=%s: %s", doc_id, e)
