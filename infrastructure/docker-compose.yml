@@ -469,7 +469,7 @@ services:
       JAEGER_ENDPOINT: http://jaeger:4317
     labels:
       - "traefik.enable=true"
-      - "traefik.http.routers.management.rule=PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`)"
+      - "traefik.http.routers.management.rule=PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
       - "traefik.http.routers.management.entrypoints=web"
       - "traefik.http.services.management.loadbalancer.server.port=8300"
     depends_on:

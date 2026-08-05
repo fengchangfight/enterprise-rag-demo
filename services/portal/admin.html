@@ -105,6 +105,13 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
 details.json-details{margin-top:14px}
 details.json-details summary{cursor:pointer;font-size:12px;color:#666;font-weight:600}
 details.json-details .json-view{margin-top:8px}
+.retrieval-panel{border:1px solid #e3defc;border-radius:8px;background:#fbfaff;padding:14px 16px;margin-top:12px}
+.retrieval-panel h4{font-size:13px;margin-bottom:10px}
+.retrieval-option{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px}
+.retrieval-target{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-size:13px;padding:8px;background:#fff;border:1px solid #e3defc;border-radius:6px}
+.retrieval-target select{flex:1;min-width:180px;padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.retrieval-target input{width:80px;padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.retrieval-target .rm{background:none;border:none;color:#c62828;cursor:pointer;font-size:16px;padding:0 4px}
 </style></head>
 <body>
 
@@ -147,7 +154,7 @@ details.json-details .json-view{margin-top:8px}
       <button class="btn sm" onclick="toggleSourceForm()">+ Add source</button>
     </div>
     <table>
-      <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Pipeline override</th><th>Last run</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Name</th><th>Type</th><th>Status</th><th>Ingestion pipeline</th><th>Last run</th><th>Actions</th></tr></thead>
       <tbody id="sources-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
     </table>
 
@@ -169,7 +176,7 @@ details.json-details .json-view{margin-top:8px}
         <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
         <div class="field"><label>Username</label><input id="nc-username"></div>
         <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
-        <div class="field"><label>Pipeline override (advanced, overrides type binding)</label><select id="nc-pipeline"><option value="">(use tenant default)</option></select></div>
+        <div class="field"><label>Ingestion pipeline</label><select id="nc-pipeline"><option value="">(use type default)</option></select></div>
       </div>
       <div class="field" style="margin-bottom:8px"><label>Folder → classification mapping</label></div>
       <div id="folders-editor"></div>
@@ -191,11 +198,16 @@ details.json-details .json-view{margin-top:8px}
   <div class="muted" style="margin:0 0 10px;padding-left:4px;font-size:12px">Per-document status: query via Adminer (http://localhost:6024, server=postgres, db=ragpipeline) — tables documents / chunks / ingestion_jobs.</div>
   <div id="jobs-list"><div class="card empty">Loading…</div></div>
 
-  <!-- ── Pipelines (visual stage editor) ── -->
-  <div class="section-title">Pipelines</div>
+  <!-- ── Ingestion Pipelines (visual stage editor) ── -->
+  <div class="section-title">Ingestion Pipelines</div>
   <div class="card">
-    <div class="pipe-tabs" id="pipe-tabs"></div>
-    <div id="pipe-area"><div class="empty">Loading…</div></div>
+    <div id="ingestion-pipe-area"><div class="empty">Loading…</div></div>
+  </div>
+
+  <!-- ── Query Pipelines (visual stage editor) ── -->
+  <div class="section-title">Query Pipelines</div>
+  <div class="card">
+    <div id="query-pipe-area"><div class="empty">Loading…</div></div>
   </div>
 
   <!-- ── Module Registry ── -->
@@ -264,27 +276,48 @@ let state = {
   tenantId: null,      // mapped tenant UUID used in API calls
   sources: [],
   sourcesLoaded: false, // true once the sources fetch finished (guards renderSources empty-state)
-  pipelines: [],
+  ingestionPipelines: [],
+  queryPipelines: [],
   catalog: null,       // GET /modules/catalog response (null while unavailable)
   bindings: {},        // source_type -> { source_type, pipeline_name, instance_count }
-  pipeTab: 'default',  // 'default' or a source type
+  retrievalTargets: [], // active ingestion targets from GET /retrieval-targets
   jobs: {},        // jobId -> { status data, timer }; filled from GET /ingest on load
   jobsLoaded: false, // true once the job history fetch finished (drives empty-state text)
   jobsExpanded: false // false = show active jobs + latest 5 finished; true = show all
 };
 
-// Visual pipeline editor state. `config` is a deep clone of the loaded
+// Visual pipeline editor state, split by pipeline type so the two editors do
+// not clobber each other. `config` is a deep clone of the loaded
 // pipeline_config; the editor mutates it in place (known keys only) so
 // unknown fields round-trip untouched.
-let editor = {
-  pipelineId: null,
-  pipelineName: null,
-  pipelineVersion: null,
-  config: null,
-  selectedNode: null,
-  dirty: false,
-  clientErrors: {},   // nodeId -> [msg]
-  serverErrors: {}    // nodeId -> [msg]  (from 422 field_errors)
+let editors = {
+  ingestion: {
+    pipelineId: null,
+    pipelineName: null,
+    pipelineVersion: null,
+    config: null,
+    selectedNode: null,
+    dirty: false,
+    clientErrors: {},
+    serverErrors: {}
+  },
+  query: {
+    pipelineId: null,
+    pipelineName: null,
+    pipelineVersion: null,
+    config: null,
+    selectedNode: null,
+    dirty: false,
+    clientErrors: {},
+    serverErrors: {}
+  }
+};
+
+// Which chain nodes belong to each pipeline type. This drives both the
+// visual editor and validation.
+const CHAIN_NODES = {
+  ingestion: ['parse', 'redact', 'chunk', 'embed', 'index'],
+  query:     ['rewrite', 'retrieve', 'rerank', 'generate', 'output_redact']
 };
 
 // Where each catalog node's known fields live inside pipeline_config.
@@ -357,10 +390,12 @@ async function api(method, path, body) {
 function tenant() { return encodeURIComponent(state.tenantId); }
 function loadAll() {
   loadSources();
-  loadPipelines();
+  loadPipelines('ingestion');
+  loadPipelines('query');
   loadModels();
   loadCatalog();
   loadBindings();
+  loadRetrievalTargets();
   loadJobs();
 }
 
@@ -401,8 +436,9 @@ function renderSources() {
   tbody.innerHTML = state.sources.map(function(s) {
     var st = (s.status || 'unknown').toLowerCase();
     var cls = st === 'active' || st === 'ok' ? 'green' : (st === 'error' || st === 'failed' ? 'red' : 'gray');
-    var cfg = s.config || {};
-    var pipeline = cfg.pipeline_name ? '<span class="badge purple">' + esc(cfg.pipeline_name) + '</span>' : '<span class="muted">type binding</span>';
+    var pipeline = s.pipeline_name
+      ? '<span class="badge purple">' + esc(s.pipeline_name) + '</span>'
+      : '<span class="muted">type default</span>';
     var sid = s.id || s.source_id;  // backend returns source_id; keep s.id for forward compat
     var busy = !!running[sid];
     var crawlBtn = busy
@@ -500,7 +536,7 @@ function resetSourceForm(mode, source) {
   pw.value = '';  // never prefill: config.password comes back masked as "***"
   pw.placeholder = mode === 'edit' ? '(unchanged)' : '';
   renderNcPipelineOptions();
-  document.getElementById('nc-pipeline').value = cfg.pipeline_name || '';
+  document.getElementById('nc-pipeline').value = source ? (source.pipeline_id || '') : '';
   document.getElementById('folders-editor').innerHTML = '';
   var folders = (source && cfg.folders) || { Engineering: 'engineering', Legal: 'legal' };
   Object.keys(folders).forEach(function(f) { addFolderRow(f, folders[f]); });
@@ -509,7 +545,7 @@ function resetSourceForm(mode, source) {
   document.getElementById('nc-cancel-btn').style.display = mode === 'edit' ? '' : 'none';
   document.getElementById('nc-save-btn').textContent = mode === 'edit' ? 'Save changes' : 'Register source';
   updateSaveButton();
-  document.getElementById('source-form').style.display = 'block';  // inline 'block' must override the #source-form{display:none} CSS rule — setting '' would leave the form hidden
+  document.getElementById('source-form').style.display = 'block';
 }
 function editSource(id) {
   var s = null;
@@ -554,9 +590,16 @@ function buildSourceConfig() {
   // Edit mode with an untouched password field: "***" tells the backend to
   // keep the stored secret.
   if (sourceForm.mode === 'edit' && !config.password) config.password = '***';
-  var pipelineName = document.getElementById('nc-pipeline').value;
-  if (pipelineName) config.pipeline_name = pipelineName;
   return config;
+}
+function buildSourcePayload() {
+  var payload = {
+    name: document.getElementById('nc-name').value.trim(),
+    config: buildSourceConfig()
+  };
+  var pipelineId = document.getElementById('nc-pipeline').value;
+  if (pipelineId) payload.pipeline_id = pipelineId;
+  return payload;
 }
 async function testSourceConnection() {
   // Edit mode with an untouched password field: the test endpoint does not
@@ -591,21 +634,15 @@ async function testSourceConnection() {
   updateSaveButton();
 }
 async function saveSource() {
-  var name = document.getElementById('nc-name').value.trim();
   hideNameError();
   try {
     if (sourceForm.mode === 'edit') {
-      await api('PUT', '/sources/' + encodeURIComponent(sourceForm.editingId), {
-        name: name,
-        config: buildSourceConfig()
-      });
+      await api('PUT', '/sources/' + encodeURIComponent(sourceForm.editingId), buildSourcePayload());
     } else {
-      await api('POST', '/sources', {
-        tenant_id: state.tenantId,
-        source_type: document.getElementById('nc-type').value,
-        name: name,
-        config: buildSourceConfig()
-      });
+      var body = buildSourcePayload();
+      body.tenant_id = state.tenantId;
+      body.source_type = document.getElementById('nc-type').value;
+      await api('POST', '/sources', body);
     }
     document.getElementById('source-form').style.display = 'none';
     loadSources();
@@ -626,19 +663,18 @@ function updateSaveButton() {
   document.getElementById('nc-save-btn').disabled = needTest;
   document.getElementById('nc-save-hint').style.display = needTest ? '' : 'none';
 }
-// Options for the per-source pipeline override, from the pipelines already
-// loaded for this tenant. Empty value = fall back to the tenant default pipeline.
+// Options for the per-source ingestion pipeline override, from the ingestion
+// pipelines already loaded for this tenant. Empty value = fall back to the
+// source-type default binding.
 function renderNcPipelineOptions() {
   var sel = document.getElementById('nc-pipeline');
   var keep = sel.value;
-  var names = [];
-  for (var i = 0; i < state.pipelines.length; i++) {
-    if (names.indexOf(state.pipelines[i].pipeline_name) < 0) names.push(state.pipelines[i].pipeline_name);
-  }
-  sel.innerHTML = '<option value="">(use tenant default)</option>' + names.map(function(n) {
-    return '<option value="' + esc(n) + '">' + esc(n) + '</option>';
-  }).join('');
-  if (keep && names.indexOf(keep) >= 0) sel.value = keep;
+  var html = '<option value="">(use type default)</option>';
+  state.ingestionPipelines.forEach(function(p) {
+    html += '<option value="' + esc(p.id) + '">' + esc(p.pipeline_name) + '</option>';
+  });
+  sel.innerHTML = html;
+  if (keep && Array.prototype.some.call(sel.options, function(o) { return o.value === keep; })) sel.value = keep;
 }
 
 // ── Ingestion Jobs (2s polling) ──
@@ -757,7 +793,8 @@ async function loadCatalog() {
     showError('Module catalog unavailable: ' + e.message);
   }
   renderModuleRegistry();
-  renderPipeArea();
+  renderPipeArea('ingestion');
+  renderPipeArea('query');
 }
 async function loadBindings() {
   try {
@@ -766,63 +803,644 @@ async function loadBindings() {
     state.bindings = {};
     items.forEach(function(b) { state.bindings[b.source_type] = b; });
   } catch (e) {
-    state.bindings = {};  // endpoint may not exist yet; tabs fall back to sources only
+    state.bindings = {};  // endpoint may not exist yet
   }
-  renderPipeArea();
+  renderPipeArea('ingestion');
+}
+async function loadRetrievalTargets() {
+  try {
+    var data = await api('GET', '/retrieval-targets?tenant_id=' + tenant());
+    state.retrievalTargets = (data && data.items) || [];
+  } catch (e) {
+    state.retrievalTargets = [];
+  }
+  renderPipeArea('query');
 }
 
 // ── Pipelines (visual stage editor) ──
-async function loadPipelines() {
+function pipelinesFor(type) {
+  return type === 'ingestion' ? state.ingestionPipelines : state.queryPipelines;
+}
+function editor(type) {
+  return editors[type];
+}
+async function loadPipelines(type) {
   try {
-    var data = await api('GET', '/pipelines?tenant_id=' + tenant());
-    state.pipelines = data.items || [];
+    var data = await api('GET', '/pipelines?tenant_id=' + tenant() + '&pipeline_type=' + encodeURIComponent(type));
+    if (type === 'ingestion') state.ingestionPipelines = data.items || [];
+    else state.queryPipelines = data.items || [];
   } catch (e) { showError(e.message); }
   renderNcPipelineOptions();
   // keep the editor on the same pipeline if it still exists (id may change
   // after a version bump, so fall back to matching by name)
+  var ed = editor(type);
   var cur = null;
-  if (editor.pipelineId) cur = findPipeline(editor.pipelineId);
-  if (!cur && editor.pipelineName) cur = findPipelineByName(editor.pipelineName);
-  initEditor(cur || defaultPipelineForTab());
-  renderPipeArea();
+  if (ed.pipelineId) cur = findPipeline(type, ed.pipelineId);
+  if (!cur && ed.pipelineName) cur = findPipelineByName(type, ed.pipelineName);
+  initEditor(type, cur || defaultPipeline(type));
+  renderPipeArea(type);
 }
-function findPipeline(id) {
-  for (var i = 0; i < state.pipelines.length; i++) {
-    if (state.pipelines[i].id === id) return state.pipelines[i];
+function findPipeline(type, id) {
+  var list = pipelinesFor(type);
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].id === id) return list[i];
   }
   return null;
 }
-function findPipelineByName(name) {
-  for (var i = 0; i < state.pipelines.length; i++) {
-    if (state.pipelines[i].pipeline_name === name) return state.pipelines[i];
+function findPipelineByName(type, name) {
+  var list = pipelinesFor(type);
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].pipeline_name === name) return list[i];
   }
   return null;
 }
-function defaultPipelineForTab() {
-  if (state.pipeTab !== 'default') {
-    var b = state.bindings[state.pipeTab];
-    if (b && b.pipeline_name) {
-      var p = findPipelineByName(b.pipeline_name);
-      if (p) return p;
+function defaultPipeline(type) {
+  var list = pipelinesFor(type);
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].is_default) return list[i];
+  }
+  return list[0] || null;
+}
+function initEditor(type, p) {
+  var ed = editor(type);
+  ed.pipelineId = p ? p.id : null;
+  ed.pipelineName = p ? p.pipeline_name : null;
+  ed.pipelineVersion = p ? p.version : null;
+  ed.config = p ? JSON.parse(JSON.stringify(p.pipeline_config || {})) : null;
+  ed.dirty = false;
+  ed.clientErrors = {};
+  ed.serverErrors = {};
+  validateEditor(type);
+}
+function confirmDiscard(type) {
+  var ed = editor(type);
+  return !ed.dirty || confirm('Discard unsaved changes to "' + (ed.pipelineName || '') + '"?');
+}
+
+// ── editor rendering ──
+function renderPipeArea(type) {
+  var area = document.getElementById(type + '-pipe-area');
+  if (!area) return;
+  var list = pipelinesFor(type);
+  if (!list.length) {
+    area.innerHTML = '<div class="empty">No ' + esc(type) + ' pipelines for this tenant.</div>';
+    return;
+  }
+  var ed = editor(type);
+  if (!ed.config) initEditor(type, defaultPipeline(type));
+  var html = '';
+  html += toolbarHtml(type);
+  html += '<div id="' + type + '-pipe-chains">' + chainsHtml(type) + '</div>';
+  if (type === 'ingestion') html += ingestionTopFieldsHtml();
+  if (type === 'query') html += '<div id="query-retrieval-panel">' + retrievalPanelHtml() + '</div>';
+  html += '<div id="' + type + '-pipe-panel-wrap">' + panelHtml(type) + '</div>';
+  if (type === 'ingestion') html += sourceTypeBindingsHtml();
+  html += actionBarHtml(type);
+  html += '<details class="json-details"><summary>' + esc(type) + ' pipeline_config JSON preview (read-only, live)</summary>' +
+    '<div class="json-view" id="' + type + '-pipe-json-preview">' + esc(JSON.stringify(ed.config, null, 2)) + '</div></details>';
+  area.innerHTML = html;
+}
+function toolbarHtml(type) {
+  var ed = editor(type);
+  var list = pipelinesFor(type);
+  var html = '<div class="toolbar"><select id="' + type + '-pipeline-select" onchange="onPipelineSelect(\'' + type + '\')">';
+  list.forEach(function(p) {
+    html += '<option value="' + esc(p.id) + '"' + (p.id === ed.pipelineId ? ' selected' : '') + '>' +
+      esc(p.pipeline_name) + ' (v' + esc(p.version) + ')' + (p.is_default ? ' ★ default' : '') + '</option>';
+  });
+  html += '</select><button class="btn secondary sm" onclick="refreshPipelines(\'' + type + '\')">Refresh</button>';
+  html += '<button class="btn secondary sm" onclick="setDefaultPipeline(\'' + type + '\')">Set as ' + esc(type) + ' default</button>';
+  html += '<span class="muted">' + (ed.dirty ? 'unsaved changes' : '') + '</span></div>';
+  return html;
+}
+function actionBarHtml(type) {
+  var ed = editor(type);
+  var html = '<div class="toolbar" style="margin-top:14px">';
+  html += '<button class="btn" id="' + type + '-pipe-save-btn" onclick="savePipelineEditor(\'' + type + '\')"' + (hasClientErrors(type) ? ' disabled' : '') + '>Save as new version</button>';
+  html += '<button class="btn secondary" onclick="clonePipeline(\'' + type + '\', false)">Clone as new pipeline</button>';
+  html += '<span class="pipe-notice" id="' + type + '-pipe-notice"></span></div>';
+  return html;
+}
+function chainsHtml(type) {
+  if (!state.catalog) {
+    return '<div class="info-note" style="margin:6px 0 0">Module catalog unavailable — the visual editor is disabled until the management-api catalog endpoint is reachable. Use Refresh to retry.</div>';
+  }
+  var html = '<div class="chain-title">' + (type === 'ingestion' ? 'Ingestion' : 'Query') + '</div><div class="chain-row">';
+  var ids = CHAIN_NODES[type] || [];
+  ids.forEach(function(nid, i) {
+    if (i > 0) html += '<div class="chain-arrow">→</div>';
+    html += nodeCardHtml(type, nid);
+  });
+  html += '</div>';
+  return html;
+}
+function nodeCardHtml(type, nid) {
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var kind = node.kind || 'strategy';
+  var ed = editor(type);
+  var errs = (ed.clientErrors[nid] || []).concat(ed.serverErrors[nid] || []);
+  var cls = 'node-card' + (kind === 'fixed' ? ' fixed' : '') +
+    (ed.selectedNode === nid ? ' selected' : '') + (errs.length ? ' error' : '');
+  var sum = nodeSummary(type, nid, node);
+  var onclick = kind === 'fixed' ? '' : ' onclick="openNode(\'' + type + '\', \'' + nid + '\')"';
+  return '<div class="' + cls + '"' + onclick + '>' +
+    '<div class="n-label">' + esc(node.label || nid) + (kind === 'fixed' ? ' <span class="badge gray">fixed</span>' : '') + '</div>' +
+    '<div class="n-mod">' + esc(sum.mod) + '</div>' +
+    (sum.sum ? '<div class="n-sum">' + esc(sum.sum) + '</div>' : '') +
+    (errs.length ? '<div class="n-err">' + esc(errs[0]) + (errs.length > 1 ? ' (+' + (errs.length - 1) + ' more)' : '') + '</div>' : '') +
+    '</div>';
+}
+function nodeSummary(type, nid, node) {
+  var ed = editor(type);
+  var map = NODE_MAP[nid] || {};
+  if (node.kind === 'fixed' || !map.section) return { mod: 'fixed', sum: '' };
+  if (node.kind === 'model' && map.model) {
+    var m = cfgGetPath(ed.config, map.section.concat([map.model.key]));
+    var parts = [];
+    var schema = node.params_schema || {};
+    var keys = Object.keys(schema);
+    if (keys.length) {
+      var v = cfgParamGet(ed.config, nid, keys[0]);
+      if (v === undefined) v = schema[keys[0]].default;
+      parts.push(keys[0] + ': ' + v);
     }
+    if (nid === 'generate') {
+      var pr = cfgGetPath(ed.config, ['generator', 'prompt_name']);
+      if (pr) parts.push('prompt: ' + pr);
+    }
+    return { mod: m || '(no model)', sum: parts.join(' · ') };
   }
-  for (var i = 0; i < state.pipelines.length; i++) {
-    if (state.pipelines[i].is_default) return state.pipelines[i];
+  var sid = getStrategyId(type, nid, node);
+  var st = findStrategy(node, sid);
+  var parts2 = [];
+  var ps = (st && st.params_schema) || {};
+  Object.keys(ps).slice(0, 2).forEach(function(k) {
+    var v = cfgParamGet(ed.config, nid, k);
+    if (v === undefined) v = ps[k].default;
+    if (Array.isArray(v)) v = v.length ? v.length + ' items' : 'none';
+    parts2.push(k + ': ' + v);
+  });
+  return { mod: (st && (st.label || st.id)) || sid || '(none)', sum: parts2.join(' · ') };
+}
+function openNode(type, nid) {
+  var ed = editor(type);
+  ed.selectedNode = ed.selectedNode === nid ? null : nid;
+  var c = document.getElementById(type + '-pipe-chains');
+  if (c) c.innerHTML = chainsHtml(type);
+  var w = document.getElementById(type + '-pipe-panel-wrap');
+  if (w) w.innerHTML = panelHtml(type);
+}
+
+// ── source-type default bindings (ingestion only) ──
+function sourceTypes() {
+  var types = {};
+  state.sources.forEach(function(s) { if (s.source_type) types[s.source_type] = true; });
+  Object.keys(state.bindings).forEach(function(t) { types[t] = true; });
+  return Object.keys(types).sort();
+}
+function instanceCount(t) {
+  var b = state.bindings[t];
+  if (b && b.instance_count != null) return b.instance_count;
+  return state.sources.filter(function(s) { return s.source_type === t; }).length;
+}
+function sourceTypeBindingsHtml() {
+  var types = sourceTypes();
+  if (!types.length) return '';
+  var html = '<div class="retrieval-panel"><h4>Default ingestion pipeline by source type</h4>';
+  types.forEach(function(t) {
+    var b = state.bindings[t] || {};
+    html += '<div class="retrieval-target"><span style="min-width:90px;font-weight:600">' + esc(t) + '</span>' +
+      '<span class="muted">' + instanceCount(t) + ' instance(s)</span>' +
+      '<select onchange="onBindingChange(\'' + esc(t) + '\', this)">' +
+      '<option value="">(use tenant default)</option>';
+    state.ingestionPipelines.forEach(function(p) {
+      html += '<option value="' + esc(p.pipeline_name) + '"' + (b.pipeline_name === p.pipeline_name ? ' selected' : '') + '>' + esc(p.pipeline_name) + '</option>';
+    });
+    html += '</select></div>';
+  });
+  html += '</div>';
+  return html;
+}
+async function onBindingChange(sourceType, sel) {
+  var name = sel.value;
+  try {
+    if (name) {
+      await api('PUT', '/pipeline-bindings', { tenant_id: state.tenantId, source_type: sourceType, pipeline_name: name });
+    } else {
+      await api('DELETE', '/pipeline-bindings?tenant_id=' + tenant() + '&source_type=' + encodeURIComponent(sourceType));
+    }
+  } catch (e) { showError(e.message); }
+  await loadBindings();
+}
+
+// ── retrieval targets panel (query only) ──
+function retrievalPanelHtml() {
+  var ed = editor('query');
+  var cfg = ed.config || {};
+  var targets = (cfg.retrieval && cfg.retrieval.targets) || null;
+  var useAll = !targets;
+  var html = '<div class="retrieval-panel"><h4>Retrieval Targets</h4>';
+  html += '<label class="retrieval-option"><input type="radio" name="ret-mode" value="all"' + (useAll ? ' checked' : '') +
+    ' onchange="onRetrievalModeChange(\'all\')"> Use all query-enabled ingestion targets</label>';
+  html += '<label class="retrieval-option"><input type="radio" name="ret-mode" value="subset"' + (!useAll ? ' checked' : '') +
+    ' onchange="onRetrievalModeChange(\'subset\')"> Use a weighted subset of targets</label>';
+  html += '<div id="ret-targets-list">';
+  if (!useAll) {
+    var list = Array.isArray(targets) ? targets : [];
+    list.forEach(function(t, idx) { html += retrievalTargetRowHtml(t, idx); });
   }
-  return state.pipelines[0] || null;
+  html += '</div>';
+  if (!useAll) {
+    html += '<button class="btn secondary sm" onclick="addRetrievalTarget()">+ Add target</button>';
+  }
+  html += '</div>';
+  return html;
 }
-function initEditor(p) {
-  editor.pipelineId = p ? p.id : null;
-  editor.pipelineName = p ? p.pipeline_name : null;
-  editor.pipelineVersion = p ? p.version : null;
-  editor.config = p ? JSON.parse(JSON.stringify(p.pipeline_config || {})) : null;
-  editor.dirty = false;
-  editor.clientErrors = {};
-  editor.serverErrors = {};
-  validateEditor();
+function retrievalTargetRowHtml(target, idx) {
+  target = target || {};
+  var html = '<div class="retrieval-target" data-idx="' + idx + '">' +
+    '<select onchange="onRetrievalTargetChange(' + idx + ')">';
+  html += '<option value="">(select target)</option>';
+  state.retrievalTargets.forEach(function(rt) {
+    var val = esc(rt.vector_space + '|' + rt.embedding_model);
+    var selected = rt.vector_space === target.vector_space && rt.embedding_model === target.embedding_model;
+    html += '<option value="' + val + '"' + (selected ? ' selected' : '') + '>' +
+      esc(rt.vector_space + ' / ' + rt.embedding_model) + '</option>';
+  });
+  html += '</select>';
+  html += '<label>weight <input type="number" step="any" value="' + esc(target.weight != null ? target.weight : 1.0) + '" onchange="onRetrievalWeightChange(' + idx + ', this)"></label>';
+  html += '<button class="rm" title="Remove" onclick="removeRetrievalTarget(' + idx + ')">×</button></div>';
+  return html;
 }
-function confirmDiscard() {
-  return !editor.dirty || confirm('Discard unsaved changes to "' + (editor.pipelineName || '') + '"?');
+function getRetrievalTargets() {
+  var ed = editor('query');
+  var cfg = ed.config || {};
+  return (cfg.retrieval && cfg.retrieval.targets) || [];
+}
+function setRetrievalTargets(targets) {
+  var ed = editor('query');
+  cfgEnsurePath(ed.config, ['retrieval']).targets = targets;
+  afterEditorChange('query');
+}
+function onRetrievalModeChange(mode) {
+  if (mode === 'all') {
+    var ed = editor('query');
+    if (ed.config && ed.config.retrieval) delete ed.config.retrieval.targets;
+    afterEditorChange('query');
+  } else {
+    setRetrievalTargets([]);
+  }
+  var panel = document.getElementById('query-retrieval-panel');
+  if (panel) panel.innerHTML = retrievalPanelHtml();
+}
+function addRetrievalTarget() {
+  var list = getRetrievalTargets();
+  list.push({ vector_space: '', embedding_model: '', weight: 1.0 });
+  setRetrievalTargets(list);
+  var panel = document.getElementById('query-retrieval-panel');
+  if (panel) panel.innerHTML = retrievalPanelHtml();
+}
+function removeRetrievalTarget(idx) {
+  var list = getRetrievalTargets();
+  list.splice(idx, 1);
+  setRetrievalTargets(list);
+  var panel = document.getElementById('query-retrieval-panel');
+  if (panel) panel.innerHTML = retrievalPanelHtml();
+}
+function parseRetrievalValue(val) {
+  var parts = String(val || '').split('|');
+  return { vector_space: parts[0] || '', embedding_model: parts[1] || '' };
+}
+function onRetrievalTargetChange(idx) {
+  var rows = document.querySelectorAll('#ret-targets-list .retrieval-target');
+  var row = rows[idx];
+  if (!row) return;
+  var parsed = parseRetrievalValue(row.querySelector('select').value);
+  var list = getRetrievalTargets();
+  list[idx] = list[idx] || {};
+  list[idx].vector_space = parsed.vector_space;
+  list[idx].embedding_model = parsed.embedding_model;
+  setRetrievalTargets(list);
+}
+function onRetrievalWeightChange(idx, el) {
+  var list = getRetrievalTargets();
+  list[idx] = list[idx] || {};
+  list[idx].weight = el.value === '' ? null : Number(el.value);
+  setRetrievalTargets(list);
+}
+
+// ── ingestion top-level fields panel ──
+function ingestionTopFieldsHtml() {
+  var ed = editor('ingestion');
+  var cfg = ed.config || {};
+  var html = '<div class="retrieval-panel"><h4>Ingestion settings</h4><div class="form-grid">';
+  html += '<div class="field"><label>Vector space</label><input type="text" value="' + esc(cfg.vector_space || '') + '" placeholder="default" onchange="onIngestionFieldChange(\'vector_space\', this)"></div>';
+  html += '<div class="field"><label>Query enabled</label><div><input type="checkbox"' + (cfg.query_enabled ? ' checked' : '') +
+    ' onchange="onIngestionFieldChange(\'query_enabled\', this)"></div></div>';
+  html += '</div></div>';
+  return html;
+};
+function onIngestionFieldChange(key, el) {
+  var ed = editor('ingestion');
+  if (!ed.config) ed.config = {};
+  if (key === 'query_enabled') ed.config[key] = el.checked;
+  else ed.config[key] = el.value;
+  afterEditorChange('ingestion');
+}
+
+// ── node config panel ──
+function panelHtml(type) {
+  var ed = editor(type);
+  var nid = ed.selectedNode;
+  if (!nid || !state.catalog) return '';
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var map = NODE_MAP[nid] || {};
+  var html = '<div class="node-panel"><h4>' + esc(node.label || nid) + '</h4>';
+  if (node.description) html += '<div class="desc">' + esc(node.description) + '</div>';
+  if (node.kind === 'fixed' || !map.section) {
+    html += '<div class="muted">Fixed stage — no configurable module.</div>';
+  } else if (node.kind === 'strategy') {
+    var sts = node.strategies || [];
+    var sid = getStrategyId(type, nid, node);
+    html += '<div class="form-grid"><div class="field"><label>Strategy</label><select' + (sts.length <= 1 ? ' disabled' : '') + ' onchange="onStrategyChange(\'' + type + '\', \'' + nid + '\', this)">';
+    sts.forEach(function(s) {
+      html += '<option value="' + esc(s.id) + '"' + (s.id === sid ? ' selected' : '') + '>' + esc(s.label || s.id) + '</option>';
+    });
+    html += '</select></div></div>';
+    var st = findStrategy(node, sid);
+    html += paramsFormHtml(type, nid, (st && st.params_schema) || {});
+  } else if (node.kind === 'model' && map.model) {
+    var models = modelsForType(node.model_type);
+    var cur = cfgGetPath(ed.config, map.section.concat([map.model.key]));
+    html += '<div class="form-grid"><div class="field"><label>Model (' + esc(node.model_type || '') + ')</label><select onchange="onModelChange(\'' + type + '\', \'' + nid + '\', this)">';
+    if (!models.length) html += '<option value="">(no ' + esc(node.model_type || '') + ' models registered)</option>';
+    models.forEach(function(m) {
+      html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === cur ? ' selected' : '') + '>' +
+        esc(m.model_name + ' (' + m.provider + '/' + m.model_id + ')') + '</option>';
+    });
+    if (cur && !models.some(function(m) { return m.model_name === cur; })) {
+      html += '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' (not in registry)</option>';
+    }
+    html += '</select></div></div>';
+    html += paramsFormHtml(type, nid, node.params_schema || {});
+    if (nid === 'generate') html += generateExtrasHtml(type);
+  }
+  html += '<div class="panel-errors" id="' + type + '-panel-errors">' + panelErrorsHtml(type, nid) + '</div></div>';
+  return html;
+}
+function generateExtrasHtml(type) {
+  var ed = editor(type);
+  var sec = cfgGetPath(ed.config, ['generator']) || {};
+  var prompts = (state.catalog && state.catalog.prompts) || [];
+  var models = modelsForType('generation');
+  var html = '<div class="form-grid">';
+  html += '<div class="field"><label>Prompt</label><select onchange="onPromptChange(\'' + type + '\', this)">';
+  if (!prompts.length) html += '<option value="">(no prompts registered)</option>';
+  prompts.forEach(function(p) {
+    html += '<option value="' + esc(p.prompt_name) + '"' + (p.prompt_name === sec.prompt_name ? ' selected' : '') + '>' +
+      esc(p.prompt_name + (p.version != null ? ' (v' + p.version + ')' : '')) + '</option>';
+  });
+  if (sec.prompt_name && !prompts.some(function(p) { return p.prompt_name === sec.prompt_name; })) {
+    html += '<option value="' + esc(sec.prompt_name) + '" selected>' + esc(sec.prompt_name) + ' (not in registry)</option>';
+  }
+  html += '</select></div>';
+  html += '<div class="field"><label>Fallback model</label><select onchange="onFallbackChange(\'' + type + '\', this)"><option value="">(none)</option>';
+  models.forEach(function(m) {
+    html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === sec.fallback_model ? ' selected' : '') + '>' + esc(m.model_name) + '</option>';
+  });
+  if (sec.fallback_model && !models.some(function(m) { return m.model_name === sec.fallback_model; })) {
+    html += '<option value="' + esc(sec.fallback_model) + '" selected>' + esc(sec.fallback_model) + ' (not in registry)</option>';
+  }
+  html += '</select></div></div>';
+  return html;
+}
+function paramsFormHtml(type, nid, schema) {
+  var keys = Object.keys(schema || {});
+  if (!keys.length) return '';
+  var html = '<div class="form-grid">';
+  keys.forEach(function(k) { html += paramFieldHtml(type, nid, k, schema[k] || {}); });
+  return html + '</div>';
+}
+function paramFieldHtml(type, nid, key, spec) {
+  var v = cfgParamGet(editor(type).config, nid, key);
+  if (v === undefined || v === null) v = spec.default;
+  var label = '<label>' + esc(key) + '</label>';
+  if (spec.type === 'bool') {
+    return '<div class="field">' + label + '<div><input type="checkbox"' + (v ? ' checked' : '') +
+      ' onchange="onParamChange(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\', \'bool\', this)"></div></div>';
+  }
+  if (spec.type === 'int' || spec.type === 'float') {
+    var attrs = '';
+    if (spec.min !== undefined) attrs += ' min="' + spec.min + '"';
+    if (spec.max !== undefined) attrs += ' max="' + spec.max + '"';
+    attrs += spec.type === 'int' ? ' step="1"' : ' step="any"';
+    return '<div class="field">' + label + '<input type="number"' + attrs + ' value="' + esc(v == null ? '' : v) +
+      '" oninput="onParamChange(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\', \'' + spec.type + '\', this)"></div>';
+  }
+  if (spec.type === 'multi') {
+    var vals = Array.isArray(v) ? v : [];
+    if (spec.options && spec.options.length) {
+      var chips = '<div id="pm-' + type + '-' + nid + '-' + esc(key) + '">';
+      spec.options.forEach(function(opt) {
+        chips += '<label class="chip"><input type="checkbox" value="' + esc(opt) + '"' + (vals.indexOf(opt) >= 0 ? ' checked' : '') +
+          ' onchange="onMultiToggle(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\')">' + esc(opt) + '</label>';
+      });
+      return '<div class="field">' + label + chips + '</div></div>';
+    }
+    return '<div class="field">' + label + '<input type="text" value="' + esc(vals.join(', ')) +
+      '" placeholder="comma-separated" onchange="onParamChange(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\', \'multi-text\', this)"></div>';
+  }
+  // string (select when options are given)
+  if (spec.options && spec.options.length) {
+    var opts = '';
+    spec.options.forEach(function(opt) {
+      opts += '<option value="' + esc(opt) + '"' + (opt === v ? ' selected' : '') + '>' + esc(opt) + '</option>';
+    });
+    return '<div class="field">' + label + '<select onchange="onParamChange(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\', \'string\', this)">' + opts + '</select></div>';
+  }
+  return '<div class="field">' + label + '<input type="text" value="' + esc(v == null ? '' : v) +
+    '" onchange="onParamChange(\'' + type + '\', \'' + nid + '\', \'' + esc(key) + '\', \'string\', this)"></div>';
+}
+function panelErrorsHtml(type, nid) {
+  var ed = editor(type);
+  var errs = (ed.clientErrors[nid] || []).concat(ed.serverErrors[nid] || []);
+  return errs.map(function(m) { return '<div>⚠ ' + esc(m) + '</div>'; }).join('');
+}
+
+// ── panel event handlers ──
+function onParamChange(type, nid, key, typeSpec, el) {
+  var v;
+  if (typeSpec === 'bool') v = el.checked;
+  else if (typeSpec === 'int' || typeSpec === 'float') v = el.value === '' ? null : Number(el.value);
+  else if (typeSpec === 'multi-text') {
+    v = el.value.split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s; });
+  } else v = el.value;
+  cfgParamWrite(editor(type).config, nid, key, v);
+  afterNodeEdit(type, nid);
+}
+function onMultiToggle(type, nid, key) {
+  var box = document.getElementById('pm-' + type + '-' + nid + '-' + key);
+  var vals = [];
+  if (box) box.querySelectorAll('input:checked').forEach(function(c) { vals.push(c.value); });
+  cfgParamWrite(editor(type).config, nid, key, vals);
+  afterNodeEdit(type, nid);
+}
+function onStrategyChange(type, nid, sel) {
+  var ed = editor(type);
+  var map = NODE_MAP[nid];
+  if (map.strategy) {
+    var parent = cfgEnsurePath(ed.config, map.section.concat(map.strategy.slice(0, -1)));
+    parent[map.strategy[map.strategy.length - 1]] = sel.value;
+  }
+  // materialize the new strategy's default params where the config has none
+  var node = (state.catalog.nodes || {})[nid] || {};
+  var st = findStrategy(node, sel.value);
+  var ps = (st && st.params_schema) || {};
+  Object.keys(ps).forEach(function(k) {
+    if (cfgParamGet(ed.config, nid, k) === undefined && ps[k].default !== undefined) {
+      cfgParamWrite(ed.config, nid, k, ps[k].default);
+    }
+  });
+  ed.dirty = true;
+  delete ed.serverErrors[nid];
+  validateEditor(type);
+  renderPipeArea(type);  // the whole form changes with the strategy
+}
+function onModelChange(type, nid, sel) {
+  var map = NODE_MAP[nid];
+  cfgDirectWrite(editor(type).config, map.section, map.model.key, sel.value);
+  afterNodeEdit(type, nid);
+}
+function onPromptChange(type, sel) {
+  cfgDirectWrite(editor(type).config, ['generator'], 'prompt_name', sel.value);
+  afterNodeEdit(type, 'generate');
+}
+function onFallbackChange(type, sel) {
+  cfgDirectWrite(editor(type).config, ['generator'], 'fallback_model', sel.value);
+  afterNodeEdit(type, 'generate');
+}
+// After a panel edit: re-validate and update cards / preview / Save state
+// without re-rendering the panel itself (keeps input focus).
+function afterNodeEdit(type, nid) {
+  var ed = editor(type);
+  ed.dirty = true;
+  delete ed.serverErrors[nid];
+  validateEditor(type);
+  var chains = document.getElementById(type + '-pipe-chains');
+  if (chains) chains.innerHTML = chainsHtml(type);
+  var prev = document.getElementById(type + '-pipe-json-preview');
+  if (prev) prev.textContent = JSON.stringify(ed.config, null, 2);
+  var save = document.getElementById(type + '-pipe-save-btn');
+  if (save) save.disabled = hasClientErrors(type);
+  var pe = document.getElementById(type + '-panel-errors');
+  if (pe && ed.selectedNode) pe.innerHTML = panelErrorsHtml(type, ed.selectedNode);
+}
+function afterEditorChange(type) {
+  var ed = editor(type);
+  ed.dirty = true;
+  validateEditor(type);
+  var chains = document.getElementById(type + '-pipe-chains');
+  if (chains) chains.innerHTML = chainsHtml(type);
+  var prev = document.getElementById(type + '-pipe-json-preview');
+  if (prev) prev.textContent = JSON.stringify(ed.config, null, 2);
+  var save = document.getElementById(type + '-pipe-save-btn');
+  if (save) save.disabled = hasClientErrors(type);
+}
+
+// ── pipeline select / actions ──
+function onPipelineSelect(type) {
+  var id = document.getElementById(type + '-pipeline-select').value;
+  var ed = editor(type);
+  if (id === ed.pipelineId) return;
+  if (!confirmDiscard(type)) {
+    document.getElementById(type + '-pipeline-select').value = ed.pipelineId;
+    return;
+  }
+  ed.selectedNode = null;
+  initEditor(type, findPipeline(type, id));
+  renderPipeArea(type);
+}
+function refreshPipelines(type) {
+  if (!confirmDiscard(type)) return;
+  editor(type).selectedNode = null;
+  loadPipelines(type);
+  loadCatalog();
+  loadBindings();
+  if (type === 'query') loadRetrievalTargets();
+}
+function setNotice(type, msg) {
+  var el = document.getElementById(type + '-pipe-notice');
+  if (el) el.textContent = msg;
+}
+async function savePipelineEditor(type) {
+  var ed = editor(type);
+  if (!ed.config || !ed.pipelineId) return;
+  if (!state.catalog) { showError('Module catalog unavailable — cannot save from the visual editor.'); return; }
+  validateEditor(type);
+  if (hasClientErrors(type)) {
+    showError('Fix the validation errors marked on the stage cards before saving.');
+    renderPipeArea(type);
+    return;
+  }
+  try {
+    var resp = await api('PUT', '/pipelines/' + encodeURIComponent(ed.pipelineId), { pipeline_config: ed.config });
+    var v = resp && resp.version != null ? resp.version : (ed.pipelineVersion != null ? ed.pipelineVersion + 1 : '?');
+    ed.dirty = false;
+    await loadPipelines(type);
+    setNotice(type, 'saved as v' + v);
+  } catch (e) {
+    if (e.status === 422 && e.body && e.body.field_errors) applyServerErrors(type, e.body);
+    else showError(e.message);
+  }
+}
+async function clonePipeline(type, bind) {
+  var ed = editor(type);
+  if (!ed.config) return;
+  var name = prompt('Name for the new ' + type + ' pipeline:', (ed.pipelineName || 'pipeline') + '-copy');
+  if (!name || !name.trim()) return;
+  name = name.trim();
+  try {
+    await api('POST', '/pipelines', {
+      tenant_id: state.tenantId,
+      pipeline_name: name,
+      pipeline_type: type,
+      description: 'Cloned from ' + ed.pipelineName + ' v' + ed.pipelineVersion,
+      pipeline_config: ed.config
+    });
+  } catch (e) {
+    if (e.status === 422 && e.body && e.body.field_errors) { applyServerErrors(type, e.body); return; }
+    showError(e.message);
+    return;
+  }
+  await loadPipelines(type);
+  var p = findPipelineByName(type, name);
+  if (p) initEditor(type, p);
+  renderPipeArea(type);
+  setNotice(type, 'created "' + name + '"');
+}
+// Map a 422 body onto node cards: { error, field_errors: [{node, message}] }
+function applyServerErrors(type, body) {
+  var ed = editor(type);
+  ed.serverErrors = {};
+  (body.field_errors || []).forEach(function(fe) {
+    var n = fe.node || '_global';
+    (ed.serverErrors[n] = ed.serverErrors[n] || []).push(fe.message || 'invalid');
+  });
+  showError(body.error || 'Pipeline validation failed (422)');
+  validateEditor(type);
+  var chains = document.getElementById(type + '-pipe-chains');
+  if (chains) chains.innerHTML = chainsHtml(type);
+  var pe = document.getElementById(type + '-panel-errors');
+  if (pe && ed.selectedNode) pe.innerHTML = panelErrorsHtml(type, ed.selectedNode);
+}
+async function setDefaultPipeline(type) {
+  var ed = editor(type);
+  if (!ed.pipelineId) return;
+  if (!confirmDiscard(type)) return;
+  try {
+    await api('POST', '/pipelines/' + encodeURIComponent(ed.pipelineId) + '/default');
+    loadPipelines(type);
+  } catch (e) { showError(e.message); }
 }
 
 // ── config access helpers (known keys only; everything else untouched) ──
@@ -877,38 +1495,37 @@ function cfgDirectWrite(config, path, key, value) {
 }
 
 // ── validation ──
-function validateEditor() {
-  editor.clientErrors = {};
-  if (!state.catalog || !editor.config) return;
-  var chains = state.catalog.chains || {};
-  ['ingestion', 'query'].forEach(function(chain) {
-    (chains[chain] || []).forEach(function(nid) {
-      var errs = validateNode(nid);
-      if (errs.length) editor.clientErrors[nid] = errs;
-    });
+function validateEditor(type) {
+  var ed = editor(type);
+  ed.clientErrors = {};
+  if (!state.catalog || !ed.config) return;
+  var ids = CHAIN_NODES[type] || [];
+  ids.forEach(function(nid) {
+    var errs = validateNode(type, nid);
+    if (errs.length) ed.clientErrors[nid] = errs;
   });
 }
-function validateNode(nid) {
+function validateNode(type, nid) {
   var errs = [];
   var node = (state.catalog.nodes || {})[nid] || {};
   var map = NODE_MAP[nid] || {};
   if (node.kind === 'strategy') {
     var sts = node.strategies || [];
-    var sid = getStrategyId(nid, node);
+    var sid = getStrategyId(type, nid, node);
     var st = findStrategy(node, sid);
     if (sts.length && !st) errs.push('unknown strategy "' + sid + '"');
-    validateParams(nid, (st && st.params_schema) || {}, errs);
+    validateParams(type, nid, (st && st.params_schema) || {}, errs);
   } else if (node.kind === 'model' && map.model) {
-    var cur = cfgGetPath(editor.config, map.section.concat([map.model.key]));
+    var cur = cfgGetPath(editor(type).config, map.section.concat([map.model.key]));
     var models = modelsForType(node.model_type);
     if (!cur) errs.push('no model selected');
     else if (models.length && !models.some(function(m) { return m.model_name === cur; })) {
       errs.push('model "' + cur + '" is not registered as ' + node.model_type);
     }
-    validateParams(nid, node.params_schema || {}, errs);
+    validateParams(type, nid, node.params_schema || {}, errs);
     if (nid === 'generate') {
       var prompts = state.catalog.prompts || [];
-      var pr = cfgGetPath(editor.config, ['generator', 'prompt_name']);
+      var pr = cfgGetPath(editor(type).config, ['generator', 'prompt_name']);
       if (!pr) errs.push('no prompt selected');
       else if (prompts.length && !prompts.some(function(p) { return p.prompt_name === pr; })) {
         errs.push('prompt "' + pr + '" is not registered');
@@ -916,18 +1533,18 @@ function validateNode(nid) {
     }
   }
   if (nid === 'chunk') {
-    var size = cfgParamGet(editor.config, nid, 'chunk_size_chars');
-    var ov = cfgParamGet(editor.config, nid, 'chunk_overlap_chars');
+    var size = cfgParamGet(editor(type).config, nid, 'chunk_size_chars');
+    var ov = cfgParamGet(editor(type).config, nid, 'chunk_overlap_chars');
     if (typeof size === 'number' && typeof ov === 'number' && ov >= size) {
       errs.push('chunk_overlap_chars must be smaller than chunk_size_chars');
     }
   }
   return errs;
 }
-function validateParams(nid, schema, errs) {
+function validateParams(type, nid, schema, errs) {
   Object.keys(schema).forEach(function(k) {
     var spec = schema[k] || {};
-    var v = cfgParamGet(editor.config, nid, k);
+    var v = cfgParamGet(editor(type).config, nid, k);
     if (spec.type === 'int' || spec.type === 'float') {
       if (v === undefined || v === null || v === '' || typeof v !== 'number' || isNaN(v)) {
         errs.push(k + ' is required');
@@ -944,8 +1561,9 @@ function validateParams(nid, schema, errs) {
     }
   });
 }
-function hasClientErrors() {
-  return Object.keys(editor.clientErrors).some(function(k) { return editor.clientErrors[k].length; });
+function hasClientErrors(type) {
+  var ed = editor(type);
+  return Object.keys(ed.clientErrors).some(function(k) { return ed.clientErrors[k].length; });
 }
 function modelsForType(t) {
   return (state.catalog && state.catalog.models || []).filter(function(m) { return m.model_type === t; });
@@ -955,469 +1573,15 @@ function findStrategy(node, sid) {
   for (var i = 0; i < sts.length; i++) if (sts[i].id === sid) return sts[i];
   return null;
 }
-function getStrategyId(nid, node) {
+function getStrategyId(type, nid, node) {
+  var ed = editor(type);
   var map = NODE_MAP[nid] || {};
   if (map.strategy) {
-    var v = cfgGetPath(editor.config, map.section.concat(map.strategy));
+    var v = cfgGetPath(ed.config, map.section.concat(map.strategy));
     if (v !== undefined && v !== null) return v;
   }
   var sts = node.strategies || [];
   return sts.length ? sts[0].id : null;
-}
-
-// ── tabs + binding bar ──
-function sourceTypes() {
-  var types = {};
-  state.sources.forEach(function(s) { if (s.source_type) types[s.source_type] = true; });
-  Object.keys(state.bindings).forEach(function(t) { types[t] = true; });
-  return Object.keys(types).sort();
-}
-function instanceCount(t) {
-  var b = state.bindings[t];
-  if (b && b.instance_count != null) return b.instance_count;
-  return state.sources.filter(function(s) { return s.source_type === t; }).length;
-}
-function renderPipeTabs() {
-  var el = document.getElementById('pipe-tabs');
-  if (!el) return;
-  var types = sourceTypes();
-  if (state.pipeTab !== 'default' && types.indexOf(state.pipeTab) < 0) state.pipeTab = 'default';
-  var html = '<button class="pipe-tab' + (state.pipeTab === 'default' ? ' active' : '') +
-    '" onclick="switchPipeTab(\'default\')">Tenant default (query)</button>';
-  types.forEach(function(t) {
-    html += '<button class="pipe-tab' + (state.pipeTab === t ? ' active' : '') +
-      '" onclick="switchPipeTab(\'' + esc(t) + '\')">' + esc(t) + ' <span class="cnt">(' + instanceCount(t) + ')</span></button>';
-  });
-  el.innerHTML = html;
-}
-function switchPipeTab(t) {
-  if (t === state.pipeTab) return;
-  if (!confirmDiscard()) return;
-  state.pipeTab = t;
-  editor.selectedNode = null;
-  initEditor(defaultPipelineForTab());
-  renderPipeArea();
-}
-function bindingBarHtml() {
-  var t = state.pipeTab;
-  var b = state.bindings[t] || {};
-  var html = '<div class="binding-bar"><b>' + esc(t) + '</b><span class="muted">' + instanceCount(t) + ' instance(s)</span>' +
-    '<label class="muted">type binding:</label><select onchange="onBindingChange(this)">' +
-    '<option value="">(use tenant default)</option>';
-  state.pipelines.forEach(function(p) {
-    html += '<option value="' + esc(p.pipeline_name) + '"' + (b.pipeline_name === p.pipeline_name ? ' selected' : '') + '>' + esc(p.pipeline_name) + '</option>';
-  });
-  html += '</select><span class="muted">all ' + esc(t) + ' sources without an instance-level override use this pipeline</span></div>';
-  return html;
-}
-async function onBindingChange(sel) {
-  var t = state.pipeTab;
-  var name = sel.value;
-  if (editor.dirty && !confirm('Switching the binding loads the newly bound pipeline and discards unsaved edits. Continue?')) {
-    renderPipeArea();  // restore the select to its previous value
-    return;
-  }
-  try {
-    if (name) {
-      await api('PUT', '/pipeline-bindings', { tenant_id: state.tenantId, source_type: t, pipeline_name: name });
-    } else {
-      await api('DELETE', '/pipeline-bindings?tenant_id=' + tenant() + '&source_type=' + encodeURIComponent(t));
-    }
-  } catch (e) { showError(e.message); }
-  await loadBindings();
-  editor.selectedNode = null;
-  initEditor(defaultPipelineForTab());
-  renderPipeArea();
-}
-
-// ── editor rendering ──
-function renderPipeArea() {
-  renderPipeTabs();
-  var area = document.getElementById('pipe-area');
-  if (!area) return;
-  if (!state.pipelines.length) {
-    area.innerHTML = '<div class="empty">No pipelines for this tenant.</div>';
-    return;
-  }
-  if (!editor.config) initEditor(defaultPipelineForTab());
-  var html = '';
-  if (state.pipeTab !== 'default') html += bindingBarHtml();
-  html += toolbarHtml();
-  html += '<div id="pipe-chains">' + chainsHtml() + '</div>';
-  html += '<div id="pipe-panel-wrap">' + panelHtml() + '</div>';
-  html += actionBarHtml();
-  html += '<details class="json-details"><summary>pipeline_config JSON preview (read-only, live)</summary>' +
-    '<div class="json-view" id="pipe-json-preview">' + esc(JSON.stringify(editor.config, null, 2)) + '</div></details>';
-  area.innerHTML = html;
-}
-function toolbarHtml() {
-  var html = '<div class="toolbar"><select id="pipeline-select" onchange="onPipelineSelect()">';
-  state.pipelines.forEach(function(p) {
-    html += '<option value="' + esc(p.id) + '"' + (p.id === editor.pipelineId ? ' selected' : '') + '>' +
-      esc(p.pipeline_name) + ' (v' + esc(p.version) + ')' + (p.is_default ? ' ★ default' : '') + '</option>';
-  });
-  html += '</select><button class="btn secondary sm" onclick="refreshPipelines()">Refresh</button>';
-  if (state.pipeTab === 'default') {
-    html += '<button class="btn secondary sm" onclick="setDefaultPipeline()">Set as tenant default</button>';
-  }
-  html += '<span class="muted">' + (editor.dirty ? 'unsaved changes' : '') + '</span></div>';
-  return html;
-}
-function actionBarHtml() {
-  var html = '<div class="toolbar" style="margin-top:14px">';
-  html += '<button class="btn" id="pipe-save-btn" onclick="savePipelineEditor()"' + (hasClientErrors() ? ' disabled' : '') + '>Save as new version</button>';
-  html += '<button class="btn secondary" onclick="clonePipeline(false)">Clone as new pipeline</button>';
-  if (state.pipeTab !== 'default') {
-    html += '<button class="btn secondary" onclick="clonePipeline(true)">Create &amp; bind to "' + esc(state.pipeTab) + '"</button>';
-  }
-  html += '<span class="pipe-notice" id="pipe-notice"></span></div>';
-  return html;
-}
-function chainsHtml() {
-  if (!state.catalog) {
-    return '<div class="info-note" style="margin:6px 0 0">Module catalog unavailable — the visual editor is disabled until the management-api catalog endpoint is reachable. Use Refresh to retry.</div>';
-  }
-  var chains = state.catalog.chains || {};
-  var html = '';
-  ['ingestion', 'query'].forEach(function(chain) {
-    var ids = chains[chain] || [];
-    html += '<div class="chain-title">' + (chain === 'ingestion' ? 'Ingestion' : 'Query') + '</div><div class="chain-row">';
-    ids.forEach(function(nid, i) {
-      if (i > 0) html += '<div class="chain-arrow">→</div>';
-      html += nodeCardHtml(nid);
-    });
-    html += '</div>';
-  });
-  return html;
-}
-function nodeCardHtml(nid) {
-  var node = (state.catalog.nodes || {})[nid] || {};
-  var kind = node.kind || 'strategy';
-  var errs = (editor.clientErrors[nid] || []).concat(editor.serverErrors[nid] || []);
-  var cls = 'node-card' + (kind === 'fixed' ? ' fixed' : '') +
-    (editor.selectedNode === nid ? ' selected' : '') + (errs.length ? ' error' : '');
-  var sum = nodeSummary(nid, node);
-  var onclick = kind === 'fixed' ? '' : ' onclick="openNode(\'' + nid + '\')"';
-  return '<div class="' + cls + '"' + onclick + '>' +
-    '<div class="n-label">' + esc(node.label || nid) + (kind === 'fixed' ? ' <span class="badge gray">fixed</span>' : '') + '</div>' +
-    '<div class="n-mod">' + esc(sum.mod) + '</div>' +
-    (sum.sum ? '<div class="n-sum">' + esc(sum.sum) + '</div>' : '') +
-    (errs.length ? '<div class="n-err">' + esc(errs[0]) + (errs.length > 1 ? ' (+' + (errs.length - 1) + ' more)' : '') + '</div>' : '') +
-    '</div>';
-}
-function nodeSummary(nid, node) {
-  var map = NODE_MAP[nid] || {};
-  if (node.kind === 'fixed' || !map.section) return { mod: 'fixed', sum: '' };
-  if (node.kind === 'model' && map.model) {
-    var m = cfgGetPath(editor.config, map.section.concat([map.model.key]));
-    var parts = [];
-    var schema = node.params_schema || {};
-    var keys = Object.keys(schema);
-    if (keys.length) {
-      var v = cfgParamGet(editor.config, nid, keys[0]);
-      if (v === undefined) v = schema[keys[0]].default;
-      parts.push(keys[0] + ': ' + v);
-    }
-    if (nid === 'generate') {
-      var pr = cfgGetPath(editor.config, ['generator', 'prompt_name']);
-      if (pr) parts.push('prompt: ' + pr);
-    }
-    return { mod: m || '(no model)', sum: parts.join(' · ') };
-  }
-  var sid = getStrategyId(nid, node);
-  var st = findStrategy(node, sid);
-  var parts2 = [];
-  var ps = (st && st.params_schema) || {};
-  Object.keys(ps).slice(0, 2).forEach(function(k) {
-    var v = cfgParamGet(editor.config, nid, k);
-    if (v === undefined) v = ps[k].default;
-    if (Array.isArray(v)) v = v.length ? v.length + ' items' : 'none';
-    parts2.push(k + ': ' + v);
-  });
-  return { mod: (st && (st.label || st.id)) || sid || '(none)', sum: parts2.join(' · ') };
-}
-function openNode(nid) {
-  editor.selectedNode = editor.selectedNode === nid ? null : nid;
-  var c = document.getElementById('pipe-chains');
-  if (c) c.innerHTML = chainsHtml();
-  var w = document.getElementById('pipe-panel-wrap');
-  if (w) w.innerHTML = panelHtml();
-}
-
-// ── node config panel ──
-function panelHtml() {
-  var nid = editor.selectedNode;
-  if (!nid || !state.catalog) return '';
-  var node = (state.catalog.nodes || {})[nid] || {};
-  var map = NODE_MAP[nid] || {};
-  var html = '<div class="node-panel"><h4>' + esc(node.label || nid) + '</h4>';
-  if (node.description) html += '<div class="desc">' + esc(node.description) + '</div>';
-  if (node.kind === 'fixed' || !map.section) {
-    html += '<div class="muted">Fixed stage — no configurable module.</div>';
-  } else if (node.kind === 'strategy') {
-    var sts = node.strategies || [];
-    var sid = getStrategyId(nid, node);
-    html += '<div class="form-grid"><div class="field"><label>Strategy</label><select' + (sts.length <= 1 ? ' disabled' : '') + ' onchange="onStrategyChange(\'' + nid + '\', this)">';
-    sts.forEach(function(s) {
-      html += '<option value="' + esc(s.id) + '"' + (s.id === sid ? ' selected' : '') + '>' + esc(s.label || s.id) + '</option>';
-    });
-    html += '</select></div></div>';
-    var st = findStrategy(node, sid);
-    html += paramsFormHtml(nid, (st && st.params_schema) || {});
-  } else if (node.kind === 'model' && map.model) {
-    var models = modelsForType(node.model_type);
-    var cur = cfgGetPath(editor.config, map.section.concat([map.model.key]));
-    html += '<div class="form-grid"><div class="field"><label>Model (' + esc(node.model_type || '') + ')</label><select onchange="onModelChange(\'' + nid + '\', this)">';
-    if (!models.length) html += '<option value="">(no ' + esc(node.model_type || '') + ' models registered)</option>';
-    models.forEach(function(m) {
-      html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === cur ? ' selected' : '') + '>' +
-        esc(m.model_name + ' (' + m.provider + '/' + m.model_id + ')') + '</option>';
-    });
-    if (cur && !models.some(function(m) { return m.model_name === cur; })) {
-      html += '<option value="' + esc(cur) + '" selected>' + esc(cur) + ' (not in registry)</option>';
-    }
-    html += '</select></div></div>';
-    html += paramsFormHtml(nid, node.params_schema || {});
-    if (nid === 'generate') html += generateExtrasHtml();
-  }
-  html += '<div class="panel-errors" id="panel-errors">' + panelErrorsHtml(nid) + '</div></div>';
-  return html;
-}
-function generateExtrasHtml() {
-  var sec = cfgGetPath(editor.config, ['generator']) || {};
-  var prompts = (state.catalog && state.catalog.prompts) || [];
-  var models = modelsForType('generation');
-  var html = '<div class="form-grid">';
-  html += '<div class="field"><label>Prompt</label><select onchange="onPromptChange(this)">';
-  if (!prompts.length) html += '<option value="">(no prompts registered)</option>';
-  prompts.forEach(function(p) {
-    html += '<option value="' + esc(p.prompt_name) + '"' + (p.prompt_name === sec.prompt_name ? ' selected' : '') + '>' +
-      esc(p.prompt_name + (p.version != null ? ' (v' + p.version + ')' : '')) + '</option>';
-  });
-  if (sec.prompt_name && !prompts.some(function(p) { return p.prompt_name === sec.prompt_name; })) {
-    html += '<option value="' + esc(sec.prompt_name) + '" selected>' + esc(sec.prompt_name) + ' (not in registry)</option>';
-  }
-  html += '</select></div>';
-  html += '<div class="field"><label>Fallback model</label><select onchange="onFallbackChange(this)"><option value="">(none)</option>';
-  models.forEach(function(m) {
-    html += '<option value="' + esc(m.model_name) + '"' + (m.model_name === sec.fallback_model ? ' selected' : '') + '>' + esc(m.model_name) + '</option>';
-  });
-  if (sec.fallback_model && !models.some(function(m) { return m.model_name === sec.fallback_model; })) {
-    html += '<option value="' + esc(sec.fallback_model) + '" selected>' + esc(sec.fallback_model) + ' (not in registry)</option>';
-  }
-  html += '</select></div></div>';
-  return html;
-}
-function paramsFormHtml(nid, schema) {
-  var keys = Object.keys(schema || {});
-  if (!keys.length) return '';
-  var html = '<div class="form-grid">';
-  keys.forEach(function(k) { html += paramFieldHtml(nid, k, schema[k] || {}); });
-  return html + '</div>';
-}
-function paramFieldHtml(nid, key, spec) {
-  var v = cfgParamGet(editor.config, nid, key);
-  if (v === undefined || v === null) v = spec.default;
-  var label = '<label>' + esc(key) + '</label>';
-  if (spec.type === 'bool') {
-    return '<div class="field">' + label + '<div><input type="checkbox"' + (v ? ' checked' : '') +
-      ' onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'bool\', this)"></div></div>';
-  }
-  if (spec.type === 'int' || spec.type === 'float') {
-    var attrs = '';
-    if (spec.min !== undefined) attrs += ' min="' + spec.min + '"';
-    if (spec.max !== undefined) attrs += ' max="' + spec.max + '"';
-    attrs += spec.type === 'int' ? ' step="1"' : ' step="any"';
-    return '<div class="field">' + label + '<input type="number"' + attrs + ' value="' + esc(v == null ? '' : v) +
-      '" oninput="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'' + spec.type + '\', this)"></div>';
-  }
-  if (spec.type === 'multi') {
-    var vals = Array.isArray(v) ? v : [];
-    if (spec.options && spec.options.length) {
-      var chips = '<div id="pm-' + nid + '-' + esc(key) + '">';
-      spec.options.forEach(function(opt) {
-        chips += '<label class="chip"><input type="checkbox" value="' + esc(opt) + '"' + (vals.indexOf(opt) >= 0 ? ' checked' : '') +
-          ' onchange="onMultiToggle(\'' + nid + '\', \'' + esc(key) + '\')">' + esc(opt) + '</label>';
-      });
-      return '<div class="field">' + label + chips + '</div></div>';
-    }
-    return '<div class="field">' + label + '<input type="text" value="' + esc(vals.join(', ')) +
-      '" placeholder="comma-separated" onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'multi-text\', this)"></div>';
-  }
-  // string (select when options are given)
-  if (spec.options && spec.options.length) {
-    var opts = '';
-    spec.options.forEach(function(opt) {
-      opts += '<option value="' + esc(opt) + '"' + (opt === v ? ' selected' : '') + '>' + esc(opt) + '</option>';
-    });
-    return '<div class="field">' + label + '<select onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'string\', this)">' + opts + '</select></div>';
-  }
-  return '<div class="field">' + label + '<input type="text" value="' + esc(v == null ? '' : v) +
-    '" onchange="onParamChange(\'' + nid + '\', \'' + esc(key) + '\', \'string\', this)"></div>';
-}
-function panelErrorsHtml(nid) {
-  var errs = (editor.clientErrors[nid] || []).concat(editor.serverErrors[nid] || []);
-  return errs.map(function(m) { return '<div>⚠ ' + esc(m) + '</div>'; }).join('');
-}
-
-// ── panel event handlers ──
-function onParamChange(nid, key, type, el) {
-  var v;
-  if (type === 'bool') v = el.checked;
-  else if (type === 'int' || type === 'float') v = el.value === '' ? null : Number(el.value);
-  else if (type === 'multi-text') {
-    v = el.value.split(',').map(function(s) { return s.trim(); }).filter(function(s) { return s; });
-  } else v = el.value;
-  cfgParamWrite(editor.config, nid, key, v);
-  afterNodeEdit(nid);
-}
-function onMultiToggle(nid, key) {
-  var box = document.getElementById('pm-' + nid + '-' + key);
-  var vals = [];
-  if (box) box.querySelectorAll('input:checked').forEach(function(c) { vals.push(c.value); });
-  cfgParamWrite(editor.config, nid, key, vals);
-  afterNodeEdit(nid);
-}
-function onStrategyChange(nid, sel) {
-  var map = NODE_MAP[nid];
-  if (map.strategy) {
-    var parent = cfgEnsurePath(editor.config, map.section.concat(map.strategy.slice(0, -1)));
-    parent[map.strategy[map.strategy.length - 1]] = sel.value;
-  }
-  // materialize the new strategy's default params where the config has none
-  var node = (state.catalog.nodes || {})[nid] || {};
-  var st = findStrategy(node, sel.value);
-  var ps = (st && st.params_schema) || {};
-  Object.keys(ps).forEach(function(k) {
-    if (cfgParamGet(editor.config, nid, k) === undefined && ps[k].default !== undefined) {
-      cfgParamWrite(editor.config, nid, k, ps[k].default);
-    }
-  });
-  editor.dirty = true;
-  delete editor.serverErrors[nid];
-  validateEditor();
-  renderPipeArea();  // the whole form changes with the strategy
-}
-function onModelChange(nid, sel) {
-  var map = NODE_MAP[nid];
-  cfgDirectWrite(editor.config, map.section, map.model.key, sel.value);
-  afterNodeEdit(nid);
-}
-function onPromptChange(sel) {
-  cfgDirectWrite(editor.config, ['generator'], 'prompt_name', sel.value);
-  afterNodeEdit('generate');
-}
-function onFallbackChange(sel) {
-  cfgDirectWrite(editor.config, ['generator'], 'fallback_model', sel.value);
-  afterNodeEdit('generate');
-}
-// After a panel edit: re-validate and update cards / preview / Save state
-// without re-rendering the panel itself (keeps input focus).
-function afterNodeEdit(nid) {
-  editor.dirty = true;
-  delete editor.serverErrors[nid];
-  validateEditor();
-  var chains = document.getElementById('pipe-chains');
-  if (chains) chains.innerHTML = chainsHtml();
-  var prev = document.getElementById('pipe-json-preview');
-  if (prev) prev.textContent = JSON.stringify(editor.config, null, 2);
-  var save = document.getElementById('pipe-save-btn');
-  if (save) save.disabled = hasClientErrors();
-  var pe = document.getElementById('panel-errors');
-  if (pe) pe.innerHTML = panelErrorsHtml(nid);
-}
-
-// ── pipeline select / actions ──
-function onPipelineSelect() {
-  var id = document.getElementById('pipeline-select').value;
-  if (id === editor.pipelineId) return;
-  if (!confirmDiscard()) {
-    document.getElementById('pipeline-select').value = editor.pipelineId;
-    return;
-  }
-  editor.selectedNode = null;
-  initEditor(findPipeline(id));
-  renderPipeArea();
-}
-function refreshPipelines() {
-  if (!confirmDiscard()) return;
-  editor.selectedNode = null;
-  loadPipelines();
-  loadCatalog();
-  loadBindings();
-}
-function setNotice(msg) {
-  var el = document.getElementById('pipe-notice');
-  if (el) el.textContent = msg;
-}
-async function savePipelineEditor() {
-  if (!editor.config || !editor.pipelineId) return;
-  if (!state.catalog) { showError('Module catalog unavailable — cannot save from the visual editor.'); return; }
-  validateEditor();
-  if (hasClientErrors()) {
-    showError('Fix the validation errors marked on the stage cards before saving.');
-    renderPipeArea();
-    return;
-  }
-  try {
-    var resp = await api('PUT', '/pipelines/' + encodeURIComponent(editor.pipelineId), { pipeline_config: editor.config });
-    var v = resp && resp.version != null ? resp.version : (editor.pipelineVersion != null ? editor.pipelineVersion + 1 : '?');
-    editor.dirty = false;
-    await loadPipelines();
-    setNotice('saved as v' + v);
-  } catch (e) {
-    if (e.status === 422 && e.body && e.body.field_errors) applyServerErrors(e.body);
-    else showError(e.message);
-  }
-}
-async function clonePipeline(bind) {
-  if (!editor.config) return;
-  var name = prompt('Name for the new pipeline:', (editor.pipelineName || 'pipeline') + '-copy');
-  if (!name || !name.trim()) return;
-  name = name.trim();
-  try {
-    await api('POST', '/pipelines', {
-      tenant_id: state.tenantId,
-      pipeline_name: name,
-      description: 'Cloned from ' + editor.pipelineName + ' v' + editor.pipelineVersion,
-      pipeline_config: editor.config
-    });
-    if (bind) {
-      await api('PUT', '/pipeline-bindings', { tenant_id: state.tenantId, source_type: state.pipeTab, pipeline_name: name });
-    }
-  } catch (e) {
-    if (e.status === 422 && e.body && e.body.field_errors) { applyServerErrors(e.body); return; }
-    showError(e.message);
-    return;
-  }
-  await loadPipelines();
-  if (bind) await loadBindings();
-  var p = findPipelineByName(name);
-  if (p) initEditor(p);
-  renderPipeArea();
-  setNotice('created "' + name + '"' + (bind ? ' and bound to ' + state.pipeTab : ''));
-}
-// Map a 422 body onto node cards: { error, field_errors: [{node, message}] }
-function applyServerErrors(body) {
-  editor.serverErrors = {};
-  (body.field_errors || []).forEach(function(fe) {
-    var n = fe.node || '_global';
-    (editor.serverErrors[n] = editor.serverErrors[n] || []).push(fe.message || 'invalid');
-  });
-  showError(body.error || 'Pipeline validation failed (422)');
-  validateEditor();
-  var chains = document.getElementById('pipe-chains');
-  if (chains) chains.innerHTML = chainsHtml();
-  var pe = document.getElementById('panel-errors');
-  if (pe && editor.selectedNode) pe.innerHTML = panelErrorsHtml(editor.selectedNode);
-}
-async function setDefaultPipeline() {
-  if (!editor.pipelineId) return;
-  if (!confirmDiscard()) return;
-  try {
-    await api('POST', '/pipelines/' + encodeURIComponent(editor.pipelineId) + '/default');
-    loadPipelines();
-  } catch (e) { showError(e.message); }
 }
 
 // ── Module Registry: read-only strategy module list ──

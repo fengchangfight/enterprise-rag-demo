@@ -165,9 +165,10 @@ Step 4: REWRITE
   - Query decomposition (complex → multiple sub-queries)
   → Enriched query string
 
-Step 5: MULTI-COLLECTION HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
-  Query API loads the tenant's active ingestion pipelines and derives all
-  searchable `(vector_space, embedding_model)` targets.
+Step 5: LOAD QUERY PIPELINE + MULTI-COLLECTION HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
+  Query API loads the tenant's default query pipeline (`pipeline_type = 'query'`)
+  or the pipeline specified in the request.
+  - Retrieval targets are derived from active ingestion pipelines (`pipeline_type = 'ingestion'`).
   - Only pipelines with `query_enabled: true` (default) are auto-derived.
     Pipelines with `query_enabled: false` are ignored by default (e.g. model
     canary that is still building index).

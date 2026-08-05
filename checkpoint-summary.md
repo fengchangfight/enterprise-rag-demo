@@ -1,3 +1,65 @@
+# Checkpoint Summary — 2026-08-05
+
+## Pipeline 数据模型 + Admin UI 重构
+
+### 1. 设计变更
+- `pipeline_registry` 拆分为 `ingestion` 和 `query` 两种 `pipeline_type`：
+  - ingestion pipeline：parse → chunk → embed → index，产出 `(vector_space, embedding_model)` 检索目标。
+  - query pipeline：rewrite → retrieve → rerank → generate，可显式配置 `retrieval.targets`。
+- 每个 tenant 每种 type 各有一个 default pipeline。
+- 数据源支持三级 ingestion pipeline 解析：
+  1. `data_sources.pipeline_id`（per-source override）
+  2. `source_type_pipelines`（per source-type default）
+  3. tenant default ingestion pipeline
+
+### 2. 数据层改动
+- `infrastructure/postgres/init/002-schema.sql`：
+  - `pipeline_registry` 新增 `pipeline_type` 列。
+  - `data_sources` 新增 `pipeline_id` 外键。
+- `infrastructure/postgres/init/003-seed.sql`：
+  - `default-pipeline`、`keyword-pipeline`、`semantic-pipeline` 标记为 `ingestion`。
+  - 新增 `default-query` query pipeline。
+- `infrastructure/postgres/init/006-source-type-pipelines.sql`：
+  - migration/backfill + `source_type_pipelines` 表。
+
+### 3. 服务层改动
+- `services/management-api/`：
+  - `ListPipelines` 支持 `?pipeline_type=` 过滤。
+  - `CreatePipeline`/`UpdatePipeline` 校验并写入 `pipeline_type`。
+  - `SetDefaultPipeline` 按 type 分别设置默认。
+  - 新增 `GET /api/v1/retrieval-targets`，返回 ingestion-derived 可检索目标。
+  - `validate.go` 按 type 分支校验 ingestion/query 配置。
+- `services/ingestion-api/`：
+  - data source create/update 支持 `pipeline_id`。
+  - source list/get 返回 `pipeline_id` 与解析后的 `pipeline_name`。
+  - crawl/runner 按上述三级顺序解析 ingestion pipeline。
+- `services/query-api/app/registry/store.py`：
+  - `get_pipeline_config` 只查 `pipeline_type='query'`。
+  - `get_ingestion_targets` 只查 `pipeline_type='ingestion'`。
+
+### 4. Admin Portal (`services/portal/admin.html`)
+- 拆分为独立的 **Ingestion Pipelines** 与 **Query Pipelines** 区块。
+- Ingestion editor：仅展示 ingestion chain（parser/chunker/embedder/indexer），可配置 `vector_space` 与 `query_enabled`。
+- Query editor：仅展示 query chain（rewriter/retriever/reranker/generator），新增 **Retrieval Targets** 面板，可选目标由 `GET /api/v1/retrieval-targets` 填充。
+- Data Sources 表单与列表支持 per-source `pipeline_id` 覆盖。
+
+### 5. 网关与认证
+- `infrastructure/traefik/dynamic.yml` + `docker-compose.yml`：management-api 路由增加 `/api/v1/retrieval-targets`。
+- `infrastructure/keycloak/realm-export.json`：`rag-api` client 增加 `tenant_id` user-attribute mapper，与服务账号 / 直接访问授权令牌保持一致。
+
+### 6. 验证
+- `GET /api/v1/pipelines?pipeline_type=query` → 返回 `default-query`。
+- `GET /api/v1/retrieval-targets` → 返回 `[{"vector_space":"general","embedding_model":"zhipu-embedding-2"}]`。
+- `GET /api/v1/sources` → 返回 nextcloud source，解析为 `default-pipeline`。
+- `POST /api/v1/query`（KTREE）→ pipeline 正常执行，metadata 包含 `retrieval_targets` 与 `collections_searched`。
+
+### 7. 文档更新
+- `docs/03-api-design.md`：更新数据源注册、pipeline registry、retrieval-targets 接口说明。
+- `docs/04-component-details.md`：更新 PostgreSQL schema、Keycloak client mapper 说明。
+- `docs/01-architecture.md`：更新 query flow，明确 query pipeline 加载与 target 推导。
+
+---
+
 # Checkpoint Summary — 2026-08-03
 
 ## 已完成改造

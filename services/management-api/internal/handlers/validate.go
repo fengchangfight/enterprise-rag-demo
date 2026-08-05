@@ -38,15 +38,21 @@ func numberField(m map[string]any, key string) (float64, bool) {
 // validatePipelineConfig checks a pipeline_config against the module catalog
 // and the tenant's model/prompt registries. It returns one FieldError per
 // problem found; an empty slice means the config is valid.
-func validatePipelineConfig(st *store.Store, ctx context.Context, tenantID uuid.UUID, cfg map[string]any) []FieldError {
+// The pipelineType argument ("ingestion" or "query") controls which sections
+// are required.
+func validatePipelineConfig(st *store.Store, ctx context.Context, tenantID uuid.UUID, cfg map[string]any, pipelineType string) []FieldError {
 	var errs []FieldError
 	add := func(node, format string, args ...any) {
 		errs = append(errs, FieldError{Node: node, Message: fmt.Sprintf(format, args...)})
 	}
 
-	// Required top-level sections.
+	// Required top-level sections depend on pipeline type.
+	required := []string{"rewriter", "retriever", "reranker", "generator", "redaction"}
+	if pipelineType == "ingestion" {
+		required = append(required, "ingestion")
+	}
 	sections := map[string]map[string]any{}
-	for _, key := range []string{"rewriter", "retriever", "reranker", "generator", "redaction", "ingestion"} {
+	for _, key := range required {
 		sec := sectionOf(cfg, key)
 		if sec == nil {
 			add(key, "missing required section '%s'", key)
@@ -56,7 +62,7 @@ func validatePipelineConfig(st *store.Store, ctx context.Context, tenantID uuid.
 
 	ingestion := sections["ingestion"]
 	var chunking, embedding map[string]any
-	if ingestion != nil {
+	if pipelineType == "ingestion" && ingestion != nil {
 		chunking = sectionOf(ingestion, "chunking")
 		if chunking == nil {
 			add("chunk", "missing required section 'ingestion.chunking'")

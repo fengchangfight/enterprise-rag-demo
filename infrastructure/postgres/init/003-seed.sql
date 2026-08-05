@@ -36,9 +36,9 @@ INSERT INTO prompt_registry (tenant_id, prompt_name, prompt_type, template, vari
      '["chunks", "query"]', 1)
 ON CONFLICT (tenant_id, prompt_name, version) DO NOTHING;
 
--- Register default pipeline (auto-weight hybrid retrieval)
-INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'default-pipeline', 'Standard RAG pipeline with auto-weight hybrid retrieval (BM25 + vector)',
+-- Register default ingestion pipeline (auto-weight hybrid retrieval)
+INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'default-pipeline', 'ingestion', 'Standard RAG ingestion pipeline with auto-weight hybrid retrieval (BM25 + vector)',
      '{
        "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 3},
        "retriever": {
@@ -68,6 +68,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
          "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
        },
        "vector_space": "general",
+       "query_enabled": true,
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
@@ -81,8 +82,8 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
 -- Register keyword-heavy pipeline (BM25 bias for ticket/code lookups)
-INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'keyword-pipeline', 'BM25-biased pipeline for ticket IDs, error codes, and exact-match lookups',
+INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'keyword-pipeline', 'ingestion', 'BM25-biased pipeline for ticket IDs, error codes, and exact-match lookups',
      '{
        "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 3},
        "retriever": {
@@ -95,6 +96,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
        "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
        "vector_space": "general",
+       "query_enabled": true,
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
@@ -105,8 +107,8 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
 -- Register semantic-heavy pipeline (vector bias for NL questions and explanations)
-INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'semantic-pipeline', 'Vector-biased pipeline for natural language questions and explanations',
+INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'semantic-pipeline', 'ingestion', 'Vector-biased pipeline for natural language questions and explanations',
      '{
        "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 5},
        "retriever": {
@@ -119,6 +121,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
        "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
        "vector_space": "general",
+       "query_enabled": true,
        "ingestion": {
          "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
          "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
@@ -126,6 +129,46 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_c
            "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]}
        }
      }', 1, false)
+ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
+
+-- Register default query pipeline. Query pipelines are not bound to data sources;
+-- they aggregate retrieval targets from active ingestion pipelines.
+INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
+    ('00000000-0000-0000-0000-000000000001', 'default-query', 'query', 'Default query pipeline (rewrite → retrieve → rerank → generate)',
+     '{
+       "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 3},
+       "retriever": {
+         "type": "hybrid",
+         "dense": {"top_k": 50, "similarity_threshold": 0.3},
+         "sparse": {"top_k": 50, "tsquery_expansion": true},
+         "fusion": {
+           "method": "auto_weight",
+           "final_k": 20,
+           "auto_config": {
+             "min_alpha": 0.3,
+             "max_alpha": 0.85,
+             "default_alpha": 0.6,
+             "keyword_bias_strength": 0.3
+           }
+         }
+       },
+       "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
+       "generator": {
+         "model_name": "deepseek-standard",
+         "prompt_name": "default-rag-system",
+         "fallback_model": "gpt-4o-fallback",
+         "fallback_conditions": {"max_latency_ms": 30000, "max_retries": 2}
+       },
+       "redaction": {
+         "enabled": true,
+         "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
+       },
+       "output_redact": {
+         "enabled": true,
+         "classifications": ["public", "internal"],
+         "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]
+       }
+     }', 1, true)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
 -- Register Nextcloud group-folders source (crawled via WebDAV; folder boundary = ACL tag)

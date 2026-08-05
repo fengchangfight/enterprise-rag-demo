@@ -81,21 +81,41 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 	}()
 	log.Printf("job %s: starting (%s, source=%s)", job.ID, sourceType, sourceKey)
 
-	// Pipeline resolution priority: ① instance override from the source
-	// config, ② source-type binding from source_type_pipelines, ③ no
-	// pipeline_name (workers fall back to the tenant's default pipeline).
-	pipelineName, _ := sourceConfig["pipeline_name"].(string)
+	// Pipeline resolution priority:
+	//   1. data_sources.pipeline_id (instance override, stored in source_config snapshot)
+	//   2. source_type_pipelines (type default binding)
+	//   3. tenant default ingestion pipeline
+	// If none found, workers fall back to their own default.
+	var pipelineName string
 	resolution := ""
-	if pipelineName != "" {
-		resolution = "instance=" + pipelineName
-	} else if bound, err := r.store.GetTypeBinding(ctx, job.TenantID, sourceType); err != nil {
-		log.Printf("job %s: type-binding lookup failed, falling back to tenant default: %v", job.ID, err)
-	} else if bound != "" {
-		pipelineName = bound
-		resolution = "type-binding=" + bound
+	if idStr, _ := sourceConfig["pipeline_id"].(string); idStr != "" {
+		if id, err := uuid.Parse(idStr); err == nil {
+			if name, err := r.store.GetPipelineNameByID(ctx, id); err != nil {
+				log.Printf("job %s: instance pipeline lookup failed: %v", job.ID, err)
+			} else if name != "" {
+				pipelineName = name
+				resolution = "instance=" + name
+			}
+		}
+	}
+	if pipelineName == "" {
+		if bound, err := r.store.GetTypeBinding(ctx, job.TenantID, sourceType); err != nil {
+			log.Printf("job %s: type-binding lookup failed, falling back to tenant default: %v", job.ID, err)
+		} else if bound != "" {
+			pipelineName = bound
+			resolution = "type-binding=" + bound
+		}
+	}
+	if pipelineName == "" {
+		if def, err := r.store.GetDefaultIngestionPipeline(ctx, job.TenantID); err != nil {
+			log.Printf("job %s: default ingestion pipeline lookup failed: %v", job.ID, err)
+		} else if def != "" {
+			pipelineName = def
+			resolution = "tenant-default=" + def
+		}
 	}
 	if resolution == "" {
-		resolution = "tenant-default"
+		resolution = "none"
 	}
 	log.Printf("job %s: pipeline resolved: %s", job.ID, resolution)
 
@@ -334,7 +354,7 @@ func filterLimit(filter map[string]any) int {
 
 // SourceConfigSnapshot builds the source_config snapshot stored on the job:
 // the source config plus identifying fields used for dedup and deletion checks.
-func SourceConfigSnapshot(sourceID, name string, config json.RawMessage) json.RawMessage {
+func SourceConfigSnapshot(sourceID, name string, pipelineID *uuid.UUID, config json.RawMessage) json.RawMessage {
 	m := map[string]any{}
 	if len(config) > 0 {
 		_ = json.Unmarshal(config, &m)
@@ -344,6 +364,9 @@ func SourceConfigSnapshot(sourceID, name string, config json.RawMessage) json.Ra
 	}
 	if name != "" {
 		m["source_name"] = name
+	}
+	if pipelineID != nil {
+		m["pipeline_id"] = pipelineID.String()
 	}
 	out, _ := json.Marshal(m)
 	return out

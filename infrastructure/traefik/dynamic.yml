@@ -18,7 +18,7 @@ http:
       entryPoints: ["web"]
       middlewares: ["copilot-strip"]
     management-api:
-      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`)"
+      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
       service: management-api
       entryPoints: ["web"]
     embedding-service:

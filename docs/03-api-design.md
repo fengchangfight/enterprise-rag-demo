@@ -25,31 +25,41 @@ POST /api/v1/sources
 // Request
 {
   "tenant_id": "uuid",
-  "source_type": "minio",
-  "name": "Corporate Documents Bucket",
+  "source_type": "nextcloud",
+  "name": "Engineering Nextcloud",
   "config": {
-    "endpoint": "minio:9000",
-    "bucket": "corporate-docs",
-    "prefix": "policies/",
-    "access_key": "minioadmin",
-    "secret_key": "changeme_minio_2024",
-    "file_extensions": [".pdf", ".docx", ".txt"]
+    "base_url": "https://nextcloud.company.com",
+    "username": "rag-service",
+    "password": "***",
+    "folders": {
+      "Engineering": "engineering",
+      "Legal": "legal"
+    },
+    "file_extensions": [".pdf", ".docx", ".txt", ".md"]
   },
-  "schedule": "0 2 * * *"  // optional: cron for periodic sync
+  "pipeline_id": "uuid",      // optional: override ingestion pipeline for this source
+  "schedule": "0 2 * * *"     // optional: cron for periodic sync
 }
 
 // Response 201
 {
   "source_id": "uuid",
   "tenant_id": "uuid",
-  "source_type": "minio",
-  "name": "Corporate Documents Bucket",
+  "source_type": "nextcloud",
+  "name": "Engineering Nextcloud",
   "config": { ... },
+  "pipeline_id": "uuid",
+  "pipeline_name": "default-pipeline",
   "schedule": "0 2 * * *",
   "status": "active",
   "created_at": "ISO8601"
 }
 ```
+
+**Pipeline resolution** (at crawl time):
+1. `data_sources.pipeline_id` if set on this source instance.
+2. `source_type_pipelines` binding for the source type (tenant-wide default).
+3. Tenant's default ingestion pipeline (`pipeline_type = 'ingestion'` and `is_default = true`).
 
 ### 2.2 Trigger Ingestion
 
@@ -192,7 +202,7 @@ POST /api/v1/query
 {
   "tenant_id": "uuid",
   "query": "What is our data retention policy for customer PII?",
-  "pipeline_id": "uuid",          // optional: defaults to tenant default
+  "pipeline_id": "uuid",          // optional: query pipeline id; defaults to tenant default query pipeline
   "params": {                      // optional: overrides pipeline defaults
     "top_k_retrieve": 20,
     "top_k_rerank": 5,
@@ -416,20 +426,54 @@ GET    /api/v1/prompts/{prompt_id}/versions    # List versions
 
 ### 4.3 Pipeline Registry
 
+Pipelines are split into two kinds:
+- `ingestion` — parse → chunk → embed → index
+- `query` — rewrite → retrieve → rerank → generate
+
 ```
-GET    /api/v1/pipelines                       # List pipelines
-POST   /api/v1/pipelines                       # Create pipeline
-GET    /api/v1/pipelines/{pipeline_id}         # Get pipeline config
-PUT    /api/v1/pipelines/{pipeline_id}         # Update (new version)
-POST   /api/v1/pipelines/{pipeline_id}/default # Set as tenant default
+GET    /api/v1/pipelines?pipeline_type=ingestion|query  # List pipelines
+POST   /api/v1/pipelines                                # Create pipeline
+GET    /api/v1/pipelines/{pipeline_id}                  # Get pipeline config
+PUT    /api/v1/pipelines/{pipeline_id}                  # Update (new version)
+POST   /api/v1/pipelines/{pipeline_id}/default          # Set as tenant default (per type)
+GET    /api/v1/retrieval-targets                        # List searchable (vector_space, embedding_model) targets
 ```
 
 ```json
-// POST /api/v1/pipelines
+// POST /api/v1/pipelines — ingestion example
 {
   "tenant_id": "uuid",
   "pipeline_name": "default-pipeline",
-  "description": "Standard RAG pipeline with hybrid retrieval",
+  "pipeline_type": "ingestion",
+  "description": "Standard ingestion pipeline",
+  "pipeline_config": {
+    "vector_space": "general",
+    "query_enabled": true,
+    "ingestion": {
+      "parser": { "type": "doc-parser" },
+      "chunking": {
+        "strategy": "element-aware",
+        "chunk_size": 512,
+        "overlap": 128
+      },
+      "embedding": {
+        "model": "zhipu-embedding-2",
+        "dimensions": 1024
+      },
+      "redaction": {
+        "enabled": true,
+        "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
+      }
+    }
+  }
+}
+
+// POST /api/v1/pipelines — query example
+{
+  "tenant_id": "uuid",
+  "pipeline_name": "default-query",
+  "pipeline_type": "query",
+  "description": "Default query pipeline",
   "pipeline_config": {
     "rewriter": {
       "type": "default",
@@ -438,37 +482,22 @@ POST   /api/v1/pipelines/{pipeline_id}/default # Set as tenant default
     },
     "retriever": {
       "type": "hybrid",
-      "dense": {
-        "top_k": 50,
-        "similarity_threshold": 0.5
-      },
-      "sparse": {
-        "top_k": 50,
-        "tsquery_expansion": true
-      },
-      "fusion": {
-        "method": "reciprocal_rank_fusion",
-        "k": 60,
-        "final_k": 20
-      }
+      "dense": { "top_k": 50, "similarity_threshold": 0.5 },
+      "sparse": { "top_k": 50, "tsquery_expansion": true },
+      "fusion": { "method": "auto_weight", "final_k": 20 }
     },
-    "reranker": {
-      "model": "ms-marco-MiniLM-L-6-v2",
-      "top_k": 5
+    "retrieval": {
+      "targets": [
+        { "vector_space": "general", "embedding_model": "zhipu-embedding-2", "weight": 1.0 }
+      ],
+      "cross_collection_fusion": { "method": "rrf", "k": 60 }
     },
+    "reranker": { "model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5 },
     "generator": {
-      "model_id": "uuid-model-deepseek",
-      "prompt_id": "uuid-prompt-default",
-      "fallback_model_id": "uuid-model-fallback",
-      "fallback_conditions": {
-        "max_latency_ms": 30000,
-        "max_retries": 2
-      }
-    },
-    "redaction": {
-      "enabled": true,
-      "presidio_endpoint": "http://presidio-analyzer:8500",
-      "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]
+      "model_name": "deepseek-standard",
+      "prompt_name": "default-rag-system",
+      "fallback_model": "gpt-4o-fallback",
+      "fallback_conditions": { "max_latency_ms": 30000, "max_retries": 2 }
     }
   }
 }
@@ -478,10 +507,13 @@ POST   /api/v1/pipelines/{pipeline_id}/default # Set as tenant default
 
 | Field | Default | Purpose |
 |-------|---------|---------|
+| `pipeline_type` | — | `ingestion` or `query`. Each tenant has one default of each type. |
 | `vector_space` | `"general"` | Logical vector space name; becomes part of the Qdrant collection name. Multiple data sources can share one vector space if they use the same embedding model. |
 | `query_enabled` | `true` | When `false`, the `(vector_space, embedding_model)` produced by this ingestion pipeline is **not** auto-included in query retrieval targets. Use this for model canary / index rebuild scenarios. |
 
 When `query_enabled` is omitted or `true`, the pipeline's target is automatically served. When `false`, it can still be queried explicitly via a query pipeline's `retrieval.targets` configuration (e.g. a canary query pipeline).
+
+`GET /api/v1/retrieval-targets` returns all searchable targets derived from active ingestion pipelines. This is used by the Admin Portal to populate the query pipeline target picker.
 
 ### 4.4 Evaluation
 

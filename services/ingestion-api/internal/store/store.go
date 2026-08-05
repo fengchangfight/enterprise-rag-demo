@@ -68,16 +68,16 @@ func (s *Store) Pool() *pgxpool.Pool {
 // ---------------------------------------------------------------- data sources
 
 // CreateDataSource inserts a data_sources row.
-func (s *Store) CreateDataSource(ctx context.Context, tenantID uuid.UUID, sourceType, name string, config json.RawMessage, schedule string) (*models.DataSource, error) {
+func (s *Store) CreateDataSource(ctx context.Context, tenantID uuid.UUID, sourceType, name string, config json.RawMessage, pipelineID *uuid.UUID, schedule string) (*models.DataSource, error) {
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
 	}
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO data_sources (tenant_id, source_type, name, config, schedule)
-		VALUES ($1, $2, $3, $4, NULLIF($5, ''))
-		RETURNING id, tenant_id, source_type, name, config, COALESCE(schedule, ''), status,
+		INSERT INTO data_sources (tenant_id, source_type, name, config, pipeline_id, schedule)
+		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
+		RETURNING id, tenant_id, source_type, name, config, pipeline_id, COALESCE(schedule, ''), status,
 		          last_run_at, COALESCE(last_run_status, ''), created_at, updated_at`,
-		tenantID, sourceType, name, config, schedule)
+		tenantID, sourceType, name, config, pipelineID, schedule)
 	ds, err := scanDataSource(row)
 	if err != nil {
 		return nil, fmt.Errorf("creating data source: %w", err)
@@ -88,11 +88,20 @@ func (s *Store) CreateDataSource(ctx context.Context, tenantID uuid.UUID, source
 // ListDataSources returns all data sources for a tenant.
 func (s *Store) ListDataSources(ctx context.Context, tenantID uuid.UUID) ([]models.DataSource, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, tenant_id, source_type, name, config, COALESCE(schedule, ''), status,
-		       last_run_at, COALESCE(last_run_status, ''), created_at, updated_at
-		FROM data_sources
-		WHERE tenant_id = $1
-		ORDER BY created_at DESC`, tenantID)
+		SELECT ds.id, ds.tenant_id, ds.source_type, ds.name, ds.config, ds.pipeline_id,
+		       COALESCE(ds.schedule, ''), ds.status,
+		       ds.last_run_at, COALESCE(ds.last_run_status, ''), ds.created_at, ds.updated_at,
+		       COALESCE(p.pipeline_name, stp.pipeline_name, dp.pipeline_name) AS pipeline_name
+		FROM data_sources ds
+		LEFT JOIN pipeline_registry p ON p.id = ds.pipeline_id AND p.is_active
+		LEFT JOIN source_type_pipelines stp ON stp.tenant_id = ds.tenant_id AND stp.source_type = ds.source_type
+		LEFT JOIN LATERAL (
+		    SELECT pipeline_name FROM pipeline_registry
+		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
+		    ORDER BY version DESC LIMIT 1
+		) dp ON true
+		WHERE ds.tenant_id = $1
+		ORDER BY ds.created_at DESC`, tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("listing data sources: %w", err)
 	}
@@ -112,9 +121,19 @@ func (s *Store) ListDataSources(ctx context.Context, tenantID uuid.UUID) ([]mode
 // GetDataSource fetches one data source by id.
 func (s *Store) GetDataSource(ctx context.Context, id uuid.UUID) (*models.DataSource, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, source_type, name, config, COALESCE(schedule, ''), status,
-		       last_run_at, COALESCE(last_run_status, ''), created_at, updated_at
-		FROM data_sources WHERE id = $1`, id)
+		SELECT ds.id, ds.tenant_id, ds.source_type, ds.name, ds.config, ds.pipeline_id,
+		       COALESCE(ds.schedule, ''), ds.status,
+		       ds.last_run_at, COALESCE(ds.last_run_status, ''), ds.created_at, ds.updated_at,
+		       COALESCE(p.pipeline_name, stp.pipeline_name, dp.pipeline_name) AS pipeline_name
+		FROM data_sources ds
+		LEFT JOIN pipeline_registry p ON p.id = ds.pipeline_id AND p.is_active
+		LEFT JOIN source_type_pipelines stp ON stp.tenant_id = ds.tenant_id AND stp.source_type = ds.source_type
+		LEFT JOIN LATERAL (
+		    SELECT pipeline_name FROM pipeline_registry
+		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
+		    ORDER BY version DESC LIMIT 1
+		) dp ON true
+		WHERE ds.id = $1`, id)
 	ds, err := scanDataSource(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -129,10 +148,19 @@ func (s *Store) GetDataSource(ctx context.Context, id uuid.UUID) (*models.DataSo
 // DeleteDataSource is a hard delete, so no status filtering is needed here.
 func (s *Store) GetDataSourceByName(ctx context.Context, tenantID uuid.UUID, sourceType, name string) (*models.DataSource, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, source_type, name, config, COALESCE(schedule, ''), status,
-		       last_run_at, COALESCE(last_run_status, ''), created_at, updated_at
-		FROM data_sources
-		WHERE tenant_id = $1 AND source_type = $2 AND name = $3`, tenantID, sourceType, name)
+		SELECT ds.id, ds.tenant_id, ds.source_type, ds.name, ds.config, ds.pipeline_id,
+		       COALESCE(ds.schedule, ''), ds.status,
+		       ds.last_run_at, COALESCE(ds.last_run_status, ''), ds.created_at, ds.updated_at,
+		       COALESCE(p.pipeline_name, stp.pipeline_name, dp.pipeline_name) AS pipeline_name
+		FROM data_sources ds
+		LEFT JOIN pipeline_registry p ON p.id = ds.pipeline_id AND p.is_active
+		LEFT JOIN source_type_pipelines stp ON stp.tenant_id = ds.tenant_id AND stp.source_type = ds.source_type
+		LEFT JOIN LATERAL (
+		    SELECT pipeline_name FROM pipeline_registry
+		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
+		    ORDER BY version DESC LIMIT 1
+		) dp ON true
+		WHERE ds.tenant_id = $1 AND ds.source_type = $2 AND ds.name = $3`, tenantID, sourceType, name)
 	ds, err := scanDataSource(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -143,19 +171,19 @@ func (s *Store) GetDataSourceByName(ctx context.Context, tenantID uuid.UUID, sou
 	return ds, nil
 }
 
-// UpdateDataSource replaces the name and config of a data source (source_type
-// is immutable) and returns the updated row.
-func (s *Store) UpdateDataSource(ctx context.Context, id uuid.UUID, name string, config json.RawMessage) (*models.DataSource, error) {
+// UpdateDataSource replaces the name, config, and optional pipeline_id of a
+// data source (source_type is immutable) and returns the updated row.
+func (s *Store) UpdateDataSource(ctx context.Context, id uuid.UUID, name string, config json.RawMessage, pipelineID *uuid.UUID) (*models.DataSource, error) {
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
 	}
 	row := s.pool.QueryRow(ctx, `
 		UPDATE data_sources
-		SET name = $2, config = $3, updated_at = now()
+		SET name = $2, config = $3, pipeline_id = $4, updated_at = now()
 		WHERE id = $1
-		RETURNING id, tenant_id, source_type, name, config, COALESCE(schedule, ''), status,
+		RETURNING id, tenant_id, source_type, name, config, pipeline_id, COALESCE(schedule, ''), status,
 		          last_run_at, COALESCE(last_run_status, ''), created_at, updated_at`,
-		id, name, config)
+		id, name, config, pipelineID)
 	ds, err := scanDataSource(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ErrNotFound
@@ -192,8 +220,8 @@ func (s *Store) DeleteDataSource(ctx context.Context, id uuid.UUID) error {
 
 func scanDataSource(row pgx.Row) (*models.DataSource, error) {
 	var ds models.DataSource
-	err := row.Scan(&ds.ID, &ds.TenantID, &ds.SourceType, &ds.Name, &ds.Config,
-		&ds.Schedule, &ds.Status, &ds.LastRunAt, &ds.LastRunStatus, &ds.CreatedAt, &ds.UpdatedAt)
+	err := row.Scan(&ds.ID, &ds.TenantID, &ds.SourceType, &ds.Name, &ds.Config, &ds.PipelineID,
+		&ds.Schedule, &ds.Status, &ds.LastRunAt, &ds.LastRunStatus, &ds.CreatedAt, &ds.UpdatedAt, &ds.PipelineName)
 	if err != nil {
 		return nil, err
 	}
@@ -214,6 +242,38 @@ func (s *Store) GetTypeBinding(ctx context.Context, tenantID uuid.UUID, sourceTy
 	}
 	if err != nil {
 		return "", fmt.Errorf("getting source type pipeline binding: %w", err)
+	}
+	return name, nil
+}
+
+// GetPipelineNameByID returns the pipeline_name of an active pipeline by id.
+func (s *Store) GetPipelineNameByID(ctx context.Context, id uuid.UUID) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline_name FROM pipeline_registry
+		WHERE id = $1 AND is_active`, id).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("getting pipeline by id: %w", err)
+	}
+	return name, nil
+}
+
+// GetDefaultIngestionPipeline returns the name of the tenant's default active
+// ingestion pipeline, or "" if none exists.
+func (s *Store) GetDefaultIngestionPipeline(ctx context.Context, tenantID uuid.UUID) (string, error) {
+	var name string
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline_name FROM pipeline_registry
+		WHERE tenant_id = $1 AND pipeline_type = 'ingestion' AND is_default AND is_active
+		ORDER BY version DESC LIMIT 1`, tenantID).Scan(&name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("getting default ingestion pipeline: %w", err)
 	}
 	return name, nil
 }

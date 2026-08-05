@@ -282,6 +282,7 @@ type pipelineItem struct {
 	ID             uuid.UUID       `json:"id"`
 	TenantID       uuid.UUID       `json:"tenant_id"`
 	PipelineName   string          `json:"pipeline_name"`
+	PipelineType   string          `json:"pipeline_type"`
 	Description    *string         `json:"description"`
 	PipelineConfig json.RawMessage `json:"pipeline_config"`
 	Version        int             `json:"version"`
@@ -291,12 +292,12 @@ type pipelineItem struct {
 	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
-const pipelineColumns = `id, tenant_id, pipeline_name, description, pipeline_config,
+const pipelineColumns = `id, tenant_id, pipeline_name, pipeline_type, description, pipeline_config,
 	version, is_default, is_active, created_at, updated_at`
 
 func scanPipeline(row pgx.Row) (pipelineItem, error) {
 	var p pipelineItem
-	err := row.Scan(&p.ID, &p.TenantID, &p.PipelineName, &p.Description,
+	err := row.Scan(&p.ID, &p.TenantID, &p.PipelineName, &p.PipelineType, &p.Description,
 		&p.PipelineConfig, &p.Version, &p.IsDefault, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
@@ -308,12 +309,24 @@ func (h *Handler) ListPipelines(c *gin.Context) {
 		return
 	}
 
-	// Only the latest version of each pipeline_name.
-	rows, err := h.st.Pool.Query(c.Request.Context(),
-		`SELECT DISTINCT ON (pipeline_name) `+pipelineColumns+`
+	pipeType := c.Query("pipeline_type")
+	if pipeType != "" && pipeType != "ingestion" && pipeType != "query" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "pipeline_type must be 'ingestion' or 'query'"})
+		return
+	}
+
+	// Only the latest version of each pipeline_name, optionally filtered by type.
+	query := `SELECT DISTINCT ON (pipeline_name) ` + pipelineColumns + `
 		 FROM pipeline_registry
-		 WHERE tenant_id = $1 AND is_active
-		 ORDER BY pipeline_name, version DESC`, tenantID)
+		 WHERE tenant_id = $1 AND is_active`
+	args := []any{tenantID}
+	if pipeType != "" {
+		query += ` AND pipeline_type = $2`
+		args = append(args, pipeType)
+	}
+	query += ` ORDER BY pipeline_name, version DESC`
+
+	rows, err := h.st.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -341,12 +354,17 @@ func (h *Handler) CreatePipeline(c *gin.Context) {
 	var req struct {
 		TenantID       uuid.UUID       `json:"tenant_id"`
 		PipelineName   string          `json:"pipeline_name"`
+		PipelineType   string          `json:"pipeline_type"`
 		Description    *string         `json:"description"`
 		PipelineConfig json.RawMessage `json:"pipeline_config"`
 		IsDefault      bool            `json:"is_default"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	if req.PipelineType != "ingestion" && req.PipelineType != "query" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "pipeline_type must be 'ingestion' or 'query'"})
 		return
 	}
 	if len(req.PipelineConfig) == 0 {
@@ -359,7 +377,7 @@ func (h *Handler) CreatePipeline(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "pipeline_config must be a JSON object"})
 		return
 	}
-	if ferrs := validatePipelineConfig(h.st, ctx, req.TenantID, cfgMap); len(ferrs) > 0 {
+	if ferrs := validatePipelineConfig(h.st, ctx, req.TenantID, cfgMap, req.PipelineType); len(ferrs) > 0 {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"error":        "pipeline_config validation failed",
 			"field_errors": ferrs,
@@ -377,17 +395,17 @@ func (h *Handler) CreatePipeline(c *gin.Context) {
 	if req.IsDefault {
 		if _, err := tx.Exec(ctx,
 			`UPDATE pipeline_registry SET is_default = false, updated_at = now()
-			 WHERE tenant_id = $1 AND is_default`, req.TenantID); err != nil {
+			 WHERE tenant_id = $1 AND is_default AND pipeline_type = $2`, req.TenantID, req.PipelineType); err != nil {
 			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 			return
 		}
 	}
 
 	p, err := scanPipeline(tx.QueryRow(ctx,
-		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default)
-		 VALUES ($1, $2, $3, $4, 1, $5)
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
+		 VALUES ($1, $2, $3, $4, $5, 1, $6)
 		 RETURNING `+pipelineColumns,
-		req.TenantID, req.PipelineName, req.Description, req.PipelineConfig, req.IsDefault))
+		req.TenantID, req.PipelineName, req.PipelineType, req.Description, req.PipelineConfig, req.IsDefault))
 	if isUniqueViolation(err) {
 		c.JSON(http.StatusConflict, gin.H{"error": "pipeline with this name already exists for tenant"})
 		return
@@ -477,7 +495,7 @@ func (h *Handler) UpdatePipeline(c *gin.Context) {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "pipeline_config must be a JSON object"})
 		return
 	}
-	if ferrs := validatePipelineConfig(h.st, ctx, old.TenantID, cfgMap); len(ferrs) > 0 {
+	if ferrs := validatePipelineConfig(h.st, ctx, old.TenantID, cfgMap, old.PipelineType); len(ferrs) > 0 {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{
 			"error":        "pipeline_config validation failed",
 			"field_errors": ferrs,
@@ -486,13 +504,13 @@ func (h *Handler) UpdatePipeline(c *gin.Context) {
 	}
 
 	p, err := scanPipeline(tx.QueryRow(ctx,
-		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, description, pipeline_config, version, is_default)
-		 VALUES ($1, $2, $3, $4,
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
+		 VALUES ($1, $2, $3, $4, $5,
 			(SELECT COALESCE(MAX(version), 0) + 1 FROM pipeline_registry
 			 WHERE tenant_id = $1 AND pipeline_name = $2::varchar),
-			$5)
+			$6)
 		 RETURNING `+pipelineColumns,
-		old.TenantID, old.PipelineName, description, config, old.IsDefault))
+		old.TenantID, old.PipelineName, old.PipelineType, description, config, old.IsDefault))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -524,8 +542,9 @@ func (h *Handler) SetDefaultPipeline(c *gin.Context) {
 	defer tx.Rollback(ctx)
 
 	var tenantID uuid.UUID
+	var pipeType string
 	err = tx.QueryRow(ctx,
-		`SELECT tenant_id FROM pipeline_registry WHERE id = $1`, id).Scan(&tenantID)
+		`SELECT tenant_id, pipeline_type FROM pipeline_registry WHERE id = $1`, id).Scan(&tenantID, &pipeType)
 	if errors.Is(err, pgx.ErrNoRows) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
 		return
@@ -537,7 +556,7 @@ func (h *Handler) SetDefaultPipeline(c *gin.Context) {
 
 	if _, err := tx.Exec(ctx,
 		`UPDATE pipeline_registry SET is_default = false, updated_at = now()
-		 WHERE tenant_id = $1 AND is_default`, tenantID); err != nil {
+		 WHERE tenant_id = $1 AND is_default AND pipeline_type = $2`, tenantID, pipeType); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}

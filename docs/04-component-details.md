@@ -86,9 +86,15 @@ RateLimit → CORS → JWT Validation → Forward to service
 **Port**: 5432
 
 ### Schemas:
-1. **`core`**: tenants, documents, chunks, ingestion_jobs
+1. **`core`**: tenants, documents, chunks, ingestion_jobs, data_sources, source_type_pipelines
 2. **`registry`**: model_registry, prompt_registry, pipeline_registry
 3. **`audit`**: audit_log, query_log
+
+### Pipeline Registry
+- `pipeline_registry.pipeline_type` distinguishes `ingestion` and `query` pipelines.
+- Each tenant can have one default pipeline per type.
+- `data_sources.pipeline_id` allows a per-source ingestion pipeline override.
+- `source_type_pipelines` provides a tenant-wide default ingestion pipeline per source type.
 
 ### Key features:
 - `pgvector` extension for dense vector ANN (ivfflat index)
@@ -190,8 +196,9 @@ ragpipeline realm
 - `rag-viewer`: query only
 
 ### Clients:
-- `rag-api`: confidential client for API access (client credentials + JWT)
-- `rag-ui`: public client for web UI (PKCE flow)
+- `rag-api`: confidential client for API access (client credentials + JWT); includes a `tenant_id` user-attribute mapper so service/user tokens carry the tenant claim
+- `rag-ui`: public client for web UI (PKCE flow); includes the same `tenant_id` mapper
+- `portal`: public client for the admin portal; includes the same `tenant_id` mapper
 
 ### Token Claims:
 ```json
@@ -199,9 +206,9 @@ ragpipeline realm
   "sub": "user-uuid",
   "preferred_username": "alice",
   "email": "alice@company.com",
-  "groups": ["/tenant-engineering/editor", "/tenant-hr/viewer"],
-  "realm_access": {"roles": ["rag-editor"]},
-  "tenant_id": "uuid"
+  "groups": ["/acmecorp/Engineering/Platform Engineering/admin"],
+  "realm_access": {"roles": ["rag-admin"]},
+  "tenant_id": "tenant-acmecorp"
 }
 ```
 

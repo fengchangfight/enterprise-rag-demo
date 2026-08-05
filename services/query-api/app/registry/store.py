@@ -63,13 +63,13 @@ class PipelineRegistryStore:
             if pipeline_id:
                 row = await conn.fetchrow(
                     "SELECT pipeline_config FROM pipeline_registry "
-                    "WHERE tenant_id = $1 AND id = $2 AND is_active = true",
+                    "WHERE tenant_id = $1 AND id = $2 AND pipeline_type = 'query' AND is_active = true",
                     tenant_id, pipeline_id,
                 )
             else:
                 row = await conn.fetchrow(
                     "SELECT pipeline_config FROM pipeline_registry "
-                    "WHERE tenant_id = $1 AND is_default = true AND is_active = true",
+                    "WHERE tenant_id = $1 AND pipeline_type = 'query' AND is_default = true AND is_active = true",
                     tenant_id,
                 )
             if not row:
@@ -105,6 +105,7 @@ class PipelineRegistryStore:
                 FROM pipeline_registry
                 WHERE tenant_id = $1
                   AND is_active = true
+                  AND pipeline_type = 'ingestion'
                   AND pipeline_config->'ingestion'->'embedding'->>'model' IS NOT NULL
                 """,
                 tenant_id,

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/ragpipeline/management-api/internal/catalog"
 )
 
@@ -50,6 +51,21 @@ func (s *Store) ListBindings(ctx context.Context, tenantID string) ([]Binding, e
 	return items, rows.Err()
 }
 
+// PipelineTypeByName returns the pipeline_type of the latest active version of
+// a pipeline, or "" if none exists.
+func (s *Store) PipelineTypeByName(ctx context.Context, tenantID, pipelineName string) (string, error) {
+	var pt string
+	err := s.Pool.QueryRow(ctx,
+		`SELECT pipeline_type FROM pipeline_registry
+		 WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active
+		 ORDER BY version DESC LIMIT 1`,
+		tenantID, pipelineName).Scan(&pt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return pt, err
+}
+
 // UpsertBinding assigns a pipeline to a source type. The pipeline must exist
 // and be active for the tenant, otherwise ErrPipelineNotFound is returned.
 func (s *Store) UpsertBinding(ctx context.Context, tenantID, sourceType, pipelineName string) error {
@@ -72,6 +88,43 @@ func (s *Store) UpsertBinding(ctx context.Context, tenantID, sourceType, pipelin
 		 DO UPDATE SET pipeline_name = EXCLUDED.pipeline_name, updated_at = now()`,
 		tenantID, sourceType, pipelineName)
 	return err
+}
+
+// RetrievalTarget is one searchable (vector_space, embedding_model) pair.
+type RetrievalTarget struct {
+	VectorSpace   string `json:"vector_space"`
+	EmbeddingModel string `json:"embedding_model"`
+	QueryEnabled  bool   `json:"query_enabled"`
+}
+
+// ListRetrievalTargets returns all (vector_space, embedding_model) combinations
+// from active ingestion pipelines for the tenant.
+func (s *Store) ListRetrievalTargets(ctx context.Context, tenantID string) ([]RetrievalTarget, error) {
+	rows, err := s.Pool.Query(ctx,
+		`SELECT DISTINCT
+			COALESCE(pipeline_config->>'vector_space', 'general') AS vector_space,
+			pipeline_config->'ingestion'->'embedding'->>'model' AS embedding_model,
+			COALESCE(pipeline_config->>'query_enabled', 'true') = 'true' AS query_enabled
+		 FROM pipeline_registry
+		 WHERE tenant_id = $1
+		   AND is_active = true
+		   AND pipeline_type = 'ingestion'
+		   AND pipeline_config->'ingestion'->'embedding'->>'model' IS NOT NULL`,
+		tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]RetrievalTarget, 0)
+	for rows.Next() {
+		var t RetrievalTarget
+		if err := rows.Scan(&t.VectorSpace, &t.EmbeddingModel, &t.QueryEnabled); err != nil {
+			return nil, err
+		}
+		items = append(items, t)
+	}
+	return items, rows.Err()
 }
 
 // DeleteBinding removes a source-type binding (the type falls back to the

@@ -45,17 +45,19 @@ type ManualDocument struct {
 
 // DataSource is a row of the data_sources table.
 type DataSource struct {
-	ID            uuid.UUID       `json:"source_id"`
-	TenantID      uuid.UUID       `json:"tenant_id"`
-	SourceType    string          `json:"source_type"`
-	Name          string          `json:"name"`
-	Config        json.RawMessage `json:"config"`
-	Schedule      string          `json:"schedule,omitempty"`
-	Status        string          `json:"status"`
-	LastRunAt     *time.Time      `json:"last_run_at,omitempty"`
-	LastRunStatus string          `json:"last_run_status,omitempty"`
-	CreatedAt     time.Time       `json:"created_at"`
-	UpdatedAt     time.Time       `json:"updated_at"`
+	ID             uuid.UUID       `json:"source_id"`
+	TenantID       uuid.UUID       `json:"tenant_id"`
+	SourceType     string          `json:"source_type"`
+	Name           string          `json:"name"`
+	Config         json.RawMessage `json:"config"`
+	PipelineID     *uuid.UUID      `json:"pipeline_id,omitempty"`
+	PipelineName   string          `json:"pipeline_name,omitempty"`
+	Schedule       string          `json:"schedule,omitempty"`
+	Status         string          `json:"status"`
+	LastRunAt      *time.Time      `json:"last_run_at,omitempty"`
+	LastRunStatus  string          `json:"last_run_status,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+	UpdatedAt      time.Time       `json:"updated_at"`
 }
 
 // JobError is one entry of ingestion_jobs.error_log.

@@ -130,6 +130,7 @@ func (h *Handler) CreateDataSource(c *gin.Context) {
 		SourceType string          `json:"source_type" binding:"required"`
 		Name       string          `json:"name" binding:"required"`
 		Config     json.RawMessage `json:"config"`
+		PipelineID *uuid.UUID      `json:"pipeline_id,omitempty"`
 		Schedule   string          `json:"schedule,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -152,7 +153,7 @@ func (h *Handler) CreateDataSource(c *gin.Context) {
 		return
 	}
 
-	ds, err := h.store.CreateDataSource(ctx, req.TenantID, req.SourceType, req.Name, req.Config, req.Schedule)
+	ds, err := h.store.CreateDataSource(ctx, req.TenantID, req.SourceType, req.Name, req.Config, req.PipelineID, req.Schedule)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -208,8 +209,9 @@ func (h *Handler) UpdateDataSource(c *gin.Context) {
 		return
 	}
 	var req struct {
-		Name   *string         `json:"name,omitempty"`
-		Config json.RawMessage `json:"config,omitempty"`
+		Name       *string         `json:"name,omitempty"`
+		Config     json.RawMessage `json:"config,omitempty"`
+		PipelineID *uuid.UUID      `json:"pipeline_id,omitempty"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
@@ -252,7 +254,7 @@ func (h *Handler) UpdateDataSource(c *gin.Context) {
 		config = mergeMaskedConfig(req.Config, ds.Config)
 	}
 
-	updated, err := h.store.UpdateDataSource(ctx, id, name, config)
+	updated, err := h.store.UpdateDataSource(ctx, id, name, config, req.PipelineID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -376,7 +378,7 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 			return
 		}
 		sourceType = ds.SourceType
-		sourceConfig = jobs.SourceConfigSnapshot(ds.ID.String(), ds.Name, ds.Config)
+		sourceConfig = jobs.SourceConfigSnapshot(ds.ID.String(), ds.Name, ds.PipelineID, ds.Config)
 		sourceKey = "source:" + ds.ID.String()
 
 		// DB-level dedup: the runner's in-memory lock is released once the
@@ -402,7 +404,7 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 			return
 		}
 		sourceType = req.SourceType
-		sourceConfig = jobs.SourceConfigSnapshot("", "", req.Config)
+		sourceConfig = jobs.SourceConfigSnapshot("", "", nil, req.Config)
 		sourceKey = "inline:" + req.TenantID.String() + ":" + req.SourceType
 	}
 

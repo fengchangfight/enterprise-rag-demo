@@ -132,6 +132,10 @@ CREATE TABLE IF NOT EXISTS data_sources (
     source_type     VARCHAR(32) NOT NULL,
     name            VARCHAR(256) NOT NULL,
     config          JSONB NOT NULL,
+    -- Optional per-instance ingestion pipeline override. If NULL, the source
+    -- falls back to the source_type default binding (source_type_pipelines)
+    -- and then to the tenant's default ingestion pipeline.
+    pipeline_id     UUID REFERENCES pipeline_registry(id),
     schedule        VARCHAR(64),
     status          VARCHAR(32) DEFAULT 'active',
     last_run_at     TIMESTAMPTZ,
@@ -175,10 +179,14 @@ CREATE TABLE IF NOT EXISTS prompt_registry (
 );
 
 -- Pipeline Registry
+-- A tenant may have both ingestion pipelines (parse → index) and query
+-- pipelines (rewrite → generate). They share this table but are distinguished
+-- by pipeline_type.
 CREATE TABLE IF NOT EXISTS pipeline_registry (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id       UUID NOT NULL REFERENCES tenants(id),
     pipeline_name   VARCHAR(128) NOT NULL,
+    pipeline_type   VARCHAR(32) NOT NULL DEFAULT 'ingestion',
     description     TEXT,
     pipeline_config JSONB NOT NULL,
     version         INTEGER DEFAULT 1,
@@ -186,7 +194,8 @@ CREATE TABLE IF NOT EXISTS pipeline_registry (
     is_active       BOOLEAN DEFAULT true,
     created_at      TIMESTAMPTZ DEFAULT now(),
     updated_at      TIMESTAMPTZ DEFAULT now(),
-    UNIQUE(tenant_id, pipeline_name, version)
+    UNIQUE(tenant_id, pipeline_name, version),
+    CONSTRAINT chk_pipeline_type CHECK (pipeline_type IN ('ingestion', 'query'))
 );
 
 -- ============================================================

@@ -65,11 +65,12 @@ func main() {
 		v1.PUT("/pipelines/:id", h.UpdatePipeline)
 		v1.POST("/pipelines/:id/default", h.SetDefaultPipeline)
 
-		// Module catalog + source-type pipeline bindings
+		// Module catalog + source-type pipeline bindings + retrieval targets
 		v1.GET("/modules/catalog", h.GetModuleCatalog)
 		v1.GET("/pipeline-bindings", h.ListBindings)
 		v1.PUT("/pipeline-bindings", h.UpsertBinding)
 		v1.DELETE("/pipeline-bindings", h.DeleteBinding)
+		v1.GET("/retrieval-targets", h.ListRetrievalTargets)
 
 		// Evaluation
 		v1.POST("/eval/run", handlers.TriggerEval)
