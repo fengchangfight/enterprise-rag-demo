@@ -10,6 +10,8 @@
 - 环境变量：`infrastructure/.env.example`、`docker-compose.yml`、`docker-compose.prod.yml` 删除 `OPENAI_API_KEY`（`ANTHROPIC_API_KEY` 保留但当前未使用）。
 - 运行时 DB：删除 `model_registry` 中 `gpt-4o-fallback` 行；清理 `pipeline_registry` 中所有含该 fallback 的 generator 配置。
 - `rag-litellm` 已重启，配置生效。
+- Commit: `0272320`
+- 已 push 到 `origin master`
 
 ---
 
