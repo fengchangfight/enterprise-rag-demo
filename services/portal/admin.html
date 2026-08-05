@@ -910,6 +910,7 @@ function toolbarHtml(type) {
   });
   html += '</select><button class="btn secondary sm" onclick="refreshPipelines(\'' + type + '\')">Refresh</button>';
   html += '<button class="btn secondary sm" onclick="setDefaultPipeline(\'' + type + '\')">Set as ' + esc(type) + ' default</button>';
+  html += '<button class="btn secondary sm" onclick="renamePipeline(\'' + type + '\')">Rename</button>';
   html += '<span class="muted">' + (ed.dirty ? 'unsaved changes' : '') + '</span></div>';
   return html;
 }
@@ -1464,6 +1465,23 @@ async function deletePipeline(type) {
   await loadPipelines(type);
   renderPipeArea(type);
   setNotice(type, 'deleted');
+}
+async function renamePipeline(type) {
+  var ed = editor(type);
+  if (!ed.pipelineId) return;
+  var name = prompt('New name for "' + (ed.pipelineName || '') + '":', ed.pipelineName || '');
+  if (!name || !name.trim() || name.trim() === ed.pipelineName) return;
+  try {
+    await api('POST', '/pipelines/' + encodeURIComponent(ed.pipelineId) + '/rename', { new_name: name.trim() });
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  await loadPipelines(type);
+  var p = findPipelineByName(type, name.trim());
+  if (p) initEditor(type, p);
+  renderPipeArea(type);
+  setNotice(type, 'renamed to "' + name.trim() + '"');
 }
 // Map a 422 body onto node cards: { error, field_errors: [{node, message}] }
 function applyServerErrors(type, body) {

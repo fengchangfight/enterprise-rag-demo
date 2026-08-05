@@ -436,6 +436,7 @@ POST   /api/v1/pipelines                                # Create pipeline
 GET    /api/v1/pipelines/{pipeline_id}                  # Get pipeline config
 PUT    /api/v1/pipelines/{pipeline_id}                  # Update (new version)
 DELETE /api/v1/pipelines/{pipeline_id}                  # Delete pipeline (all versions)
+POST   /api/v1/pipelines/{pipeline_id}/rename           # Rename pipeline
 POST   /api/v1/pipelines/{pipeline_id}/default          # Set as tenant default (per type)
 GET    /api/v1/retrieval-targets                        # List searchable (vector_space, embedding_model) targets
 ```

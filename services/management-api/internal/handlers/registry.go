@@ -602,6 +602,142 @@ func (h *Handler) DeletePipeline(c *gin.Context) {
 	})
 }
 
+// RenamePipeline creates a new pipeline under a new name, migrates any
+// source-type bindings and per-source overrides, and soft-deletes the old
+// pipeline. This is the supported way to change a pipeline_name.
+func (h *Handler) RenamePipeline(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pipeline id"})
+		return
+	}
+
+	var req struct {
+		NewName string `json:"new_name" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
+		return
+	}
+	newName := req.NewName
+
+	ctx := c.Request.Context()
+	tx, err := h.st.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var tenantID uuid.UUID
+	var oldName string
+	var pipeType string
+	var isDefault bool
+	var oldConfig json.RawMessage
+	var oldDesc *string
+	err = tx.QueryRow(ctx,
+		`SELECT tenant_id, pipeline_name, pipeline_type, is_default, pipeline_config, description
+		 FROM pipeline_registry WHERE id = $1`, id).
+		Scan(&tenantID, &oldName, &pipeType, &isDefault, &oldConfig, &oldDesc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if oldName == newName {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "new name is the same as the current name"})
+		return
+	}
+
+	var nameExists bool
+	err = tx.QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM pipeline_registry
+					  WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active)`,
+		tenantID, newName).Scan(&nameExists)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if nameExists {
+		c.JSON(http.StatusConflict, gin.H{"error": "a pipeline with the new name already exists"})
+		return
+	}
+
+	// Remove any inactive rows that already use the new name so the unique
+	// (tenant_id, pipeline_name, version) constraint is not violated.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM pipeline_registry
+		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, newName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// If the old pipeline was default, clear default for its type so the new
+	// pipeline can become the default.
+	if isDefault {
+		if _, err := tx.Exec(ctx,
+			`UPDATE pipeline_registry SET is_default = false, updated_at = now()
+			 WHERE tenant_id = $1 AND is_default AND pipeline_type = $2`, tenantID, pipeType); err != nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+			return
+		}
+	}
+
+	// Create the new pipeline (version 1).
+	newPipeline, err := scanPipeline(tx.QueryRow(ctx,
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
+		 VALUES ($1, $2, $3, $4, $5, 1, $6)
+		 RETURNING `+pipelineColumns,
+		tenantID, newName, pipeType, oldDesc, oldConfig, isDefault))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Migrate source-type bindings.
+	if _, err := tx.Exec(ctx,
+		`UPDATE source_type_pipelines SET pipeline_name = $3
+		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, oldName, newName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Migrate per-source overrides to the new pipeline id.
+	if _, err := tx.Exec(ctx,
+		`UPDATE data_sources SET pipeline_id = $3
+		 WHERE tenant_id = $1 AND pipeline_id IN (
+			SELECT id FROM pipeline_registry WHERE tenant_id = $1 AND pipeline_name = $2
+		 )`, tenantID, oldName, newPipeline.ID); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Soft-delete the old pipeline (all versions).
+	if _, err := tx.Exec(ctx,
+		`UPDATE pipeline_registry SET is_active = false, updated_at = now()
+		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, oldName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"old_name":     oldName,
+		"new_name":     newPipeline.PipelineName,
+		"pipeline_id":  newPipeline.ID,
+		"pipeline_type": pipeType,
+		"renamed":      true,
+	})
+}
+
 // SetDefaultPipeline clears is_default on all pipelines of the tenant and
 // sets it on the target, in one transaction.
 func (h *Handler) SetDefaultPipeline(c *gin.Context) {

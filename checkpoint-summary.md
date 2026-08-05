@@ -1,5 +1,30 @@
 # Checkpoint Summary — 2026-08-05
 
+## Pipeline 重命名支持
+
+### 1. 问题
+- Admin UI 之前无法修改 pipeline 名称，只能 clone 出新 pipeline 再手动删旧。
+- 新增 outline/wiki 等数据源时，往往需要新建 ingestion pipeline 换 embedding model / vector space，名称必须可管理。
+
+### 2. 新增 API
+- `POST /api/v1/pipelines/:id/rename`
+  - 请求体：`{"new_name": "..."}`
+  - 行为：创建同名新版本 pipeline → 迁移 `source_type_pipelines` 绑定 → 迁移 `data_sources.pipeline_id` → 软删除旧 pipeline 所有版本。
+  - 禁止覆盖已存在的 active pipeline；目标名称若有 inactive 旧记录会先清理，避免唯一约束冲突。
+- `services/management-api/main.go` 已注册路由。
+
+### 3. Admin Portal
+- pipeline 工具栏新增 **Rename** 按钮。
+- `rag-management-api` 已 rebuild 并重启。
+
+### 4. 验证
+- `semantic-query` → `semantic-query-v2` → `semantic-query` 重命名成功，绑定与 data source 引用同步迁移。
+
+### 5. 文档
+- `docs/03-api-design.md` 补充 `POST /pipelines/:id/rename`。
+
+---
+
 ## Ingestion/Query Pipeline 区分清理 + 删除/New 功能
 
 ### 1. 设计澄清
