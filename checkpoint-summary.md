@@ -53,7 +53,11 @@
 - `GET /api/v1/sources` → 返回 nextcloud source，解析为 `default-pipeline`。
 - `POST /api/v1/query`（KTREE）→ pipeline 正常执行，metadata 包含 `retrieval_targets` 与 `collections_searched`。
 
-### 7. 文档更新
+### 7. Commit / Push
+- Commit: `1d17c60`
+- 已 push 到 `origin master`
+
+### 8. 文档更新
 - `docs/03-api-design.md`：更新数据源注册、pipeline registry、retrieval-targets 接口说明。
 - `docs/04-component-details.md`：更新 PostgreSQL schema、Keycloak client mapper 说明。
 - `docs/01-architecture.md`：更新 query flow，明确 query pipeline 加载与 target 推导。
