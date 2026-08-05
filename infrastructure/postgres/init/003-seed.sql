@@ -77,9 +77,9 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, descript
      }', 1, true)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
--- Register keyword-heavy pipeline (BM25 bias for ticket/code lookups)
+-- Register keyword-heavy query pipeline (BM25 bias for ticket/code lookups)
 INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'keyword-pipeline', 'ingestion', 'BM25-biased pipeline for ticket IDs, error codes, and exact-match lookups',
+    ('00000000-0000-0000-0000-000000000001', 'keyword-query', 'query', 'BM25-biased query pipeline for ticket IDs, error codes, and exact-match lookups',
      '{
        "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 3},
        "retriever": {
@@ -90,21 +90,13 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, descript
        },
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
-       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
-       "vector_space": "general",
-       "query_enabled": true,
-       "ingestion": {
-         "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
-         "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
-         "redaction": {"enabled": true, "classifications": ["public", "internal"],
-           "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]}
-       }
+       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]}
      }', 1, false)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 
--- Register semantic-heavy pipeline (vector bias for NL questions and explanations)
+-- Register semantic-heavy query pipeline (vector bias for NL questions and explanations)
 INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default) VALUES
-    ('00000000-0000-0000-0000-000000000001', 'semantic-pipeline', 'ingestion', 'Vector-biased pipeline for natural language questions and explanations',
+    ('00000000-0000-0000-0000-000000000001', 'semantic-query', 'query', 'Vector-biased query pipeline for natural language questions and explanations',
      '{
        "rewriter": {"type": "default", "expand_acronyms": true, "max_sub_queries": 5},
        "retriever": {
@@ -115,15 +107,7 @@ INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, descript
        },
        "reranker": {"model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5},
        "generator": {"model_name": "deepseek-standard", "prompt_name": "default-rag-system"},
-       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]},
-       "vector_space": "general",
-       "query_enabled": true,
-       "ingestion": {
-         "chunking": {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
-         "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
-         "redaction": {"enabled": true, "classifications": ["public", "internal"],
-           "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN", "US_PASSPORT", "IBAN_CODE", "IP_ADDRESS", "DATE_OF_BIRTH"]}
-       }
+       "redaction": {"enabled": true, "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "CREDIT_CARD", "US_SSN"]}
      }', 1, false)
 ON CONFLICT (tenant_id, pipeline_name, version) DO NOTHING;
 

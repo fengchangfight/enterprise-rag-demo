@@ -917,7 +917,9 @@ function actionBarHtml(type) {
   var ed = editor(type);
   var html = '<div class="toolbar" style="margin-top:14px">';
   html += '<button class="btn" id="' + type + '-pipe-save-btn" onclick="savePipelineEditor(\'' + type + '\')"' + (hasClientErrors(type) ? ' disabled' : '') + '>Save as new version</button>';
+  html += '<button class="btn secondary" onclick="newPipeline(\'' + type + '\')">New pipeline</button>';
   html += '<button class="btn secondary" onclick="clonePipeline(\'' + type + '\', false)">Clone as new pipeline</button>';
+  html += '<button class="btn danger" onclick="deletePipeline(\'' + type + '\')">Delete pipeline</button>';
   html += '<span class="pipe-notice" id="' + type + '-pipe-notice"></span></div>';
   return html;
 }
@@ -1417,6 +1419,51 @@ async function clonePipeline(type, bind) {
   if (p) initEditor(type, p);
   renderPipeArea(type);
   setNotice(type, 'created "' + name + '"');
+}
+async function newPipeline(type) {
+  if (!confirmDiscard(type)) return;
+  var name = prompt('Name for the new ' + type + ' pipeline:', type + '-' + Date.now());
+  if (!name || !name.trim()) return;
+  name = name.trim();
+  var base = editor(type).config || (defaultPipeline(type) && defaultPipeline(type).pipeline_config) || {};
+  var cfg = JSON.parse(JSON.stringify(base));
+  // Strip instance-specific fields so the new pipeline starts fresh.
+  delete cfg.query_enabled;
+  delete cfg.vector_space;
+  try {
+    await api('POST', '/pipelines', {
+      tenant_id: state.tenantId,
+      pipeline_name: name,
+      pipeline_type: type,
+      description: 'New ' + type + ' pipeline',
+      pipeline_config: cfg
+    });
+  } catch (e) {
+    if (e.status === 422 && e.body && e.body.field_errors) { applyServerErrors(type, e.body); return; }
+    showError(e.message);
+    return;
+  }
+  await loadPipelines(type);
+  var p = findPipelineByName(type, name);
+  if (p) initEditor(type, p);
+  renderPipeArea(type);
+  setNotice(type, 'created "' + name + '"');
+}
+async function deletePipeline(type) {
+  var ed = editor(type);
+  if (!ed.pipelineId) return;
+  if (!confirm('Delete pipeline "' + (ed.pipelineName || '') + '" and all its versions? This cannot be undone.')) return;
+  try {
+    await api('DELETE', '/pipelines/' + encodeURIComponent(ed.pipelineId));
+  } catch (e) {
+    showError(e.message);
+    return;
+  }
+  editors[type].config = null;
+  editors[type].pipelineId = null;
+  await loadPipelines(type);
+  renderPipeArea(type);
+  setNotice(type, 'deleted');
 }
 // Map a 422 body onto node cards: { error, field_errors: [{node, message}] }
 function applyServerErrors(type, body) {

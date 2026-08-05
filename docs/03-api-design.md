@@ -435,6 +435,7 @@ GET    /api/v1/pipelines?pipeline_type=ingestion|query  # List pipelines
 POST   /api/v1/pipelines                                # Create pipeline
 GET    /api/v1/pipelines/{pipeline_id}                  # Get pipeline config
 PUT    /api/v1/pipelines/{pipeline_id}                  # Update (new version)
+DELETE /api/v1/pipelines/{pipeline_id}                  # Delete pipeline (all versions)
 POST   /api/v1/pipelines/{pipeline_id}/default          # Set as tenant default (per type)
 GET    /api/v1/retrieval-targets                        # List searchable (vector_space, embedding_model) targets
 ```
@@ -495,13 +496,16 @@ GET    /api/v1/retrieval-targets                        # List searchable (vecto
     "reranker": { "model": "cross-encoder/ms-marco-MiniLM-L-6-v2", "top_k": 5 },
     "generator": {
       "model_name": "deepseek-standard",
-      "prompt_name": "default-rag-system",
-      "fallback_model": "deepseek-standard",
-      "fallback_conditions": { "max_latency_ms": 30000, "max_retries": 2 }
+      "prompt_name": "default-rag-system"
     }
   }
 }
 ```
+
+The seeded query pipelines are:
+- `default-query` — auto-weight hybrid retrieval
+- `keyword-query` — BM25-biased (`weighted_score` with low `alpha`)
+- `semantic-query` — vector-biased (`weighted_score` with high `alpha`)
 
 **Ingestion + retrieval control fields:**
 

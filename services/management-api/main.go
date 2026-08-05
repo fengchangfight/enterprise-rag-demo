@@ -63,6 +63,7 @@ func main() {
 		v1.POST("/pipelines", h.CreatePipeline)
 		v1.GET("/pipelines/:id", h.GetPipeline)
 		v1.PUT("/pipelines/:id", h.UpdatePipeline)
+		v1.DELETE("/pipelines/:id", h.DeletePipeline)
 		v1.POST("/pipelines/:id/default", h.SetDefaultPipeline)
 
 		// Module catalog + source-type pipeline bindings + retrieval targets

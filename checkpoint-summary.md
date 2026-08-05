@@ -1,5 +1,43 @@
 # Checkpoint Summary — 2026-08-05
 
+## Ingestion/Query Pipeline 区分清理 + 删除/New 功能
+
+### 1. 设计澄清
+- **Ingestion pipeline** 只负责 parse → chunk → embed → index；不同 ingestion pipeline 的差异应体现在 **parser/chunker/embedding model/vector space** 上。
+- **Query pipeline** 才负责 rewrite → retrieve → rerank → generate；`keyword` / `semantic` 的偏向属于 query 侧 retriever 配置，不应出现在 ingestion 侧。
+
+### 2. Seed / 运行时 DB 清理
+- `infrastructure/postgres/init/003-seed.sql`：
+  - 删除 `keyword-pipeline` 与 `semantic-pipeline` 两个 **ingestion** pipeline。
+  - 新增 `keyword-query` 与 `semantic-query` 两个 **query** pipeline。
+  - `default-pipeline` 保持为唯一默认 ingestion pipeline。
+- 运行时 DB 已同步：旧 ingestion keyword/semantic pipeline 标记 `is_active=false`；新增 query keyword/semantic pipeline；清理多版本 `default-pipeline` 的重复 `is_default`。
+
+### 3. Management API
+- `services/management-api/internal/handlers/registry.go`：新增 `DeletePipeline` handler。
+  - 禁止删除 default pipeline（需先设置其他 default）。
+  - 软删除该 pipeline 的所有版本。
+  - 自动清理 `source_type_pipelines` 绑定，并把 `data_sources.pipeline_id` 置空。
+- `services/management-api/main.go`：注册 `DELETE /api/v1/pipelines/:id`。
+
+### 4. Admin Portal (`services/portal/admin.html`)
+- Ingestion pipeline 下拉框现在只显示真正的 ingestion pipeline（如 `default-pipeline`）。
+- Query pipeline 下拉框显示 `default-query`、`keyword-query`、`semantic-query`。
+- 操作栏新增：
+  - **New pipeline** — 以当前/默认 pipeline config 为模板新建 pipeline。
+  - **Delete pipeline** — 删除当前 pipeline（含所有版本）。
+- `rag-management-api` 已 rebuild 并重启；portal 为 volume mount，刷新页面即生效。
+
+### 5. 验证
+- `GET /api/v1/pipelines?pipeline_type=ingestion` → 只剩 `default-pipeline`。
+- `GET /api/v1/pipelines?pipeline_type=query` → `default-query`、`keyword-query`、`semantic-query`。
+- `DELETE /api/v1/pipelines/:id` endpoint 已可用。
+
+### 6. 文档
+- `docs/03-api-design.md`：补充 `DELETE /pipelines`、query pipeline 示例说明、keyword/semantic-query 定位。
+
+---
+
 ## 移除 GPT-4o 模型支持
 
 - 从 `infrastructure/postgres/init/003-seed.sql` 删除 `gpt-4o-fallback` model 注册。

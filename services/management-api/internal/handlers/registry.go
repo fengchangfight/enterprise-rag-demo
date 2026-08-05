@@ -524,6 +524,84 @@ func (h *Handler) UpdatePipeline(c *gin.Context) {
 	c.JSON(http.StatusOK, p)
 }
 
+// DeletePipeline soft-deletes a pipeline (all versions) and clears any
+// references from source-type bindings and data_sources.
+func (h *Handler) DeletePipeline(c *gin.Context) {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid pipeline id"})
+		return
+	}
+
+	ctx := c.Request.Context()
+	tx, err := h.st.Pool.Begin(ctx)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	var tenantID uuid.UUID
+	var pipeName string
+	var pipeType string
+	var isDefault bool
+	err = tx.QueryRow(ctx,
+		`SELECT tenant_id, pipeline_name, pipeline_type, is_default
+		 FROM pipeline_registry WHERE id = $1`, id).
+		Scan(&tenantID, &pipeName, &pipeType, &isDefault)
+	if errors.Is(err, pgx.ErrNoRows) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "pipeline not found"})
+		return
+	}
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if isDefault {
+		c.JSON(http.StatusConflict, gin.H{"error": "cannot delete the default " + pipeType + " pipeline; set another default first"})
+		return
+	}
+
+	// Clear per-source overrides pointing to any version of this pipeline.
+	if _, err := tx.Exec(ctx,
+		`UPDATE data_sources SET pipeline_id = NULL
+		 WHERE tenant_id = $1 AND pipeline_id IN (
+			SELECT id FROM pipeline_registry WHERE tenant_id = $1 AND pipeline_name = $2
+		 )`, tenantID, pipeName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Remove source-type default bindings pointing to this pipeline name.
+	if _, err := tx.Exec(ctx,
+		`DELETE FROM source_type_pipelines
+		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, pipeName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	// Soft-delete all versions.
+	if _, err := tx.Exec(ctx,
+		`UPDATE pipeline_registry SET is_active = false, updated_at = now()
+		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, pipeName); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+
+	c.JSON(http.StatusOK, gin.H{
+		"pipeline_id": id,
+		"pipeline_name": pipeName,
+		"pipeline_type": pipeType,
+		"deleted": true,
+	})
+}
+
 // SetDefaultPipeline clears is_default on all pipelines of the tenant and
 // sets it on the target, in one transaction.
 func (h *Handler) SetDefaultPipeline(c *gin.Context) {
