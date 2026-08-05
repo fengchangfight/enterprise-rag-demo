@@ -79,10 +79,20 @@ class PipelineRegistryStore:
                 config = json.loads(config)
             return config
 
-    async def get_ingestion_targets(self, tenant_id: str) -> list[RetrievalTarget]:
+    async def get_ingestion_targets(
+        self, tenant_id: str, query_enabled_only: bool = False
+    ) -> list[RetrievalTarget]:
         """
-        Derive all searchable (vector_space, embedding_model) combinations from
-        active ingestion pipelines for the tenant.
+        Derive all (vector_space, embedding_model) combinations from active
+        ingestion pipelines for the tenant.
+
+        Args:
+            tenant_id: tenant UUID string.
+            query_enabled_only: when True, only return pipelines whose
+                `pipeline_config.query_enabled` is not explicitly false.
+                Use this for auto-derived default targets; leave False when
+                validating explicitly configured targets (e.g. canary query
+                pipelines may intentionally target a not-yet-served model).
         """
         pool = await self._ensure_pool()
         async with pool.acquire() as conn:
@@ -90,7 +100,8 @@ class PipelineRegistryStore:
                 """
                 SELECT DISTINCT
                     COALESCE(pipeline_config->>'vector_space', 'general') AS vector_space,
-                    pipeline_config->'ingestion'->'embedding'->>'model' AS embedding_model
+                    pipeline_config->'ingestion'->'embedding'->>'model' AS embedding_model,
+                    COALESCE(pipeline_config->>'query_enabled', 'true') = 'true' AS query_enabled
                 FROM pipeline_registry
                 WHERE tenant_id = $1
                   AND is_active = true
@@ -104,6 +115,12 @@ class PipelineRegistryStore:
             vs = row["vector_space"] or "general"
             model = row["embedding_model"]
             if not model:
+                continue
+            if query_enabled_only and not row["query_enabled"]:
+                logger.info(
+                    "Skipping target (%s, %s) for tenant %s because query_enabled=false",
+                    vs, model, tenant_id,
+                )
                 continue
             targets.append(RetrievalTarget(vector_space=vs, embedding_model=model))
 
@@ -134,19 +151,25 @@ class PipelineRegistryStore:
         """
         Resolve the final list of retrieval targets.
 
-        - If `configured_targets` is provided, it must be a subset of the
-          ingestion-derived targets; unknown targets are skipped with a warning.
-        - If not provided, all ingestion-derived targets are used.
+        - If `configured_targets` is provided, it must be a subset of **all**
+          active ingestion-derived targets (including `query_enabled=false`
+          pipelines), so that canary query pipelines can intentionally target
+          a model that is not yet auto-served. Unknown targets are skipped.
+        - If not provided, only `query_enabled=true` ingestion-derived targets
+          are used.
         """
-        allowed = await self.get_ingestion_targets(tenant_id)
+        # Allowed set includes query_enabled=false pipelines for canary configs.
+        allowed = await self.get_ingestion_targets(tenant_id, query_enabled_only=False)
         allowed_set = {(t.vector_space, t.embedding_model) for t in allowed}
 
         if not configured_targets:
+            # Default behavior: only auto-serve query-enabled pipelines.
+            auto_targets = await self.get_ingestion_targets(tenant_id, query_enabled_only=True)
             logger.info(
-                "Using %d ingestion-derived retrieval target(s) for tenant %s",
-                len(allowed), tenant_id,
+                "Using %d query-enabled ingestion-derived retrieval target(s) for tenant %s",
+                len(auto_targets), tenant_id,
             )
-            return allowed
+            return auto_targets
 
         resolved: list[RetrievalTarget] = []
         for raw in configured_targets:
@@ -166,10 +189,10 @@ class PipelineRegistryStore:
 
         if not resolved:
             logger.warning(
-                "All configured retrieval targets were invalid for tenant %s; falling back to ingestion-derived targets",
+                "All configured retrieval targets were invalid for tenant %s; falling back to query-enabled targets",
                 tenant_id,
             )
-            return allowed
+            return await self.get_ingestion_targets(tenant_id, query_enabled_only=True)
 
         return resolved
 

@@ -168,9 +168,13 @@ Step 4: REWRITE
 Step 5: MULTI-COLLECTION HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
   Query API loads the tenant's active ingestion pipelines and derives all
   searchable `(vector_space, embedding_model)` targets.
+  - Only pipelines with `query_enabled: true` (default) are auto-derived.
+    Pipelines with `query_enabled: false` are ignored by default (e.g. model
+    canary that is still building index).
   - If `retrieval.targets` is configured in the query pipeline, only that
-    subset is searched (must be a subset of ingestion-derived targets).
-  - Otherwise, all ingestion-derived targets are searched in parallel.
+    subset is searched. Explicit targets may include `query_enabled: false`
+    pipelines, enabling isolated canary query pipelines.
+  - Otherwise, all `query_enabled` ingestion-derived targets are searched in parallel.
   For each target:
   - Generate query vector with the target's embedding model
   - BM25: PostgreSQL ts_rank (plainto_tsquery) → top-50

@@ -474,6 +474,15 @@ POST   /api/v1/pipelines/{pipeline_id}/default # Set as tenant default
 }
 ```
 
+**Ingestion + retrieval control fields:**
+
+| Field | Default | Purpose |
+|-------|---------|---------|
+| `vector_space` | `"general"` | Logical vector space name; becomes part of the Qdrant collection name. Multiple data sources can share one vector space if they use the same embedding model. |
+| `query_enabled` | `true` | When `false`, the `(vector_space, embedding_model)` produced by this ingestion pipeline is **not** auto-included in query retrieval targets. Use this for model canary / index rebuild scenarios. |
+
+When `query_enabled` is omitted or `true`, the pipeline's target is automatically served. When `false`, it can still be queried explicitly via a query pipeline's `retrieval.targets` configuration (e.g. a canary query pipeline).
+
 ### 4.4 Evaluation
 
 ```

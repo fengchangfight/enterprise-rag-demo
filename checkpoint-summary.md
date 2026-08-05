@@ -185,6 +185,21 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
   }
   ```
 
+### 6. 金丝雀模型升级流程（方案 A）
+
+为避免自动推导把未验证的模型直接拉进 query fusion，新增 `pipeline_config.query_enabled` 开关：
+
+| 阶段 | v1 pipeline | v2 (canary) pipeline | query pipeline |
+|------|-------------|----------------------|----------------|
+| Build index | `query_enabled: true`（持续 serve） | `query_enabled: false`（只建索引） | 默认不配置 `retrieval.targets`，自动搜 v1 |
+| Canary 验证 | `query_enabled: true` | `query_enabled: false` | 新建 `canary-query-pipeline`，显式配置 `retrieval.targets: [{vector_space:"general", embedding_model:"v2-model"}]` |
+| 切流/推广 | `query_enabled: false` 或删除 | `query_enabled: true` | 删除 canary pipeline，恢复默认自动推导 |
+
+关键点：
+- `query_enabled: false` 的 ingestion pipeline 不会被默认 query 自动推导。
+- 但它仍可作为 query pipeline 中显式 `retrieval.targets` 的合法目标，供 canary 查询使用。
+- 网关层（Traefik）负责把一小部分流量路由到 `canary-query-pipeline`。
+
 ## 启动与运维备注
 - 关键服务启动命令：`docker compose -f infrastructure/docker-compose.yml up -d`
 - `redpanda-console` 因 docker.io 拉取问题暂未启动，不影响核心链路
