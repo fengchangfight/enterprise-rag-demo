@@ -66,7 +66,7 @@
 
 仍会失败的典型查询：
 - 过于宽泛的 `"What does RFC 9000 define?"`、"What is the main topic of RFC 9012?" —— 检索到的 top chunks 不够直接，LLM 拒绝回答。
-- Excel 表格类 `"Which country has the highest alcohol consumption..."` —— 表格数据 chunk 化后语义检索不够精确，confidence gate 触发 fallback。
+- Excel 表格类 `"Which country has the highest alcohol consumption..."`、`"What was Alabama's population in 2014?"` —— 当前索引中表格仍是旧的大 paragraph chunk 格式，语义检索不够精确，confidence gate 触发 fallback。重 crawl 后可验证新表格 chunk 策略。
 
 ### 4. 静态成功率评估
 - **架构/链路**：完整（rewrite → multi-target retrieve → ACL pre-filter → rerank → generate → citation）。
@@ -83,9 +83,9 @@
 6. `What was Alabama's population in the 2014 USA states data?`
 
 ### 6. 下一步如要冲 99%
-- 把 query-time reranker 从当前简单 MMR 换成真正的 cross-encoder（已在 model_registry 注册 `reranker-marco`，但 pipeline 中还没调用）。
-- 对 Excel/表格数据做更好的 chunk 策略（例如保留表头 + 行片段，或 BM25 加权）。
-- 改进 `answer_confidence` 计算（目前是 n-gram overlap，对 paraphrase 不友好）。
+- ✅ query-time reranker 已换成 cross-encoder（`reranker-marco`）并验证生效。
+- 对 Excel/表格数据做更好的 chunk 策略（已在代码层面实现表头 prepend + chunk_type=table，但需重 crawl 旧表格文档后生效）。
+- 继续改进 `answer_confidence` 计算（当前是 n-gram overlap，对 paraphrase 仍可能误拒）。
 
 ### 7. 文档
 - `docs/04-component-details.md`：ACL groups 来源改为 JWT `groups` claim。
