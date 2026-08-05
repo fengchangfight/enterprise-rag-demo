@@ -36,6 +36,10 @@
 ### 6. 文档
 - `docs/03-api-design.md`：补充 `DELETE /pipelines`、query pipeline 示例说明、keyword/semantic-query 定位。
 
+### 7. Commit / Push
+- Commit: `568e5bf`
+- 已 push 到 `origin master`
+
 ---
 
 ## 移除 GPT-4o 模型支持
