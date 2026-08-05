@@ -99,8 +99,10 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 ## 当前待验证状态
 - ingestion 历史数据已清空（`documents`/`chunks`/`ingestion_jobs` TRUNCATE、Qdrant collections 删除、MinIO raw-documents 清空、Kafka 5 个 ingestion topic 删除重建）
 - `vector_space` 方案已落库并 commit/push
-- Admin UI 已新增 **Crawl 10** 测试按钮，调用 `/ingest` 时带 `filter: {limit: 10}`；后台 ingestion-api / nextcloud connector 已原生支持该 filter
-- 下一步：用户从 admin portal 点 **Crawl 10**，验证 indexer 能创建 `rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024` 并写入 points
+- Admin UI 已新增 **Crawl 10** 测试按钮
+- Crawl 10 全链路验证通过：10 docs → 129 chunks → 129 Qdrant points，无失败
+- Qdrant `indexing_threshold` 已调整为 1000（默认），indexer-worker 已 rebuild 并重启；现有 collection 已 PATCH 更新
+- 下一步：用户触发全量 crawl，监控 HNSW 建图（`indexed_vectors_count` 涨到等于 `points_count`）
 
 ## 待做 / 已知问题
 - Chunker overlap 当两元素合起来超过 chunk_size 时退化为无 overlap（每个元素独立成 chunk），可接受
