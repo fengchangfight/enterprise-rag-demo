@@ -18,10 +18,15 @@ import time
 import uuid
 from datetime import datetime, timezone
 from typing import AsyncGenerator
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
+
+from ..log_utils import get_context
+from ..models.schemas import QueryRequest
+from .routes import get_pipeline
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
@@ -103,31 +108,49 @@ async def send_message(conv_id: str, req: SendMessageRequest):
         "id": str(uuid.uuid4()), "role": "user", "content": req.content, "created_at": now,
     })
 
-    # Build context (with compaction)
-    context, was_compacted = _build_context(conv_id, req.content)
+    # Generate via the RAG pipeline so answers are grounded in retrieved docs.
+    ctx = get_context()
+    tenant_id = _ctx_tenant_id(ctx)
+    pipeline = get_pipeline()
 
-    # Generate
     start = time.perf_counter()
-    answer = await _generate_sync(context)
+    result = await pipeline.execute(QueryRequest(
+        tenant_id=tenant_id,
+        query=req.content,
+        user_groups=ctx.user_groups if ctx else [],
+    ))
     latency_ms = (time.perf_counter() - start) * 1000
+
+    citations = [
+        {
+            "index": c.index,
+            "chunk_id": str(c.chunk_id),
+            "doc_id": str(c.doc_id),
+            "title": c.title,
+            "snippet": c.content_snippet,
+            "score": c.relevance_score,
+            "page_number": c.page_number,
+        }
+        for c in (result.citations or [])
+    ]
 
     # Save assistant message
     assistant_msg = {
-        "id": msg_id, "role": "assistant", "content": answer,
-        "citations": [], "created_at": datetime.now(timezone.utc).isoformat(),
+        "id": msg_id, "role": "assistant", "content": result.answer,
+        "citations": citations, "created_at": datetime.now(timezone.utc).isoformat(),
     }
     _messages[conv_id].append(assistant_msg)
 
     # Update conversation
     _store[conv_id]["message_count"] = len(_messages[conv_id])
     _store[conv_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
-    _store[conv_id]["total_tokens"] += _estimate_tokens(req.content + answer)
+    _store[conv_id]["total_tokens"] += _estimate_tokens(req.content + result.answer)
 
     # Update title from first message
     if _store[conv_id]["message_count"] <= 2:
         _store[conv_id]["title"] = req.content[:60] + ("..." if len(req.content) > 60 else "")
 
-    return {**assistant_msg, "metadata": {"latency_ms": round(latency_ms, 2), "compacted": was_compacted}}
+    return {**assistant_msg, "metadata": {"latency_ms": round(latency_ms, 2), "compacted": False}}
 
 
 @router.post("/conversations/{conv_id}/messages/stream")
@@ -140,7 +163,9 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
         "id": str(uuid.uuid4()), "role": "user", "content": req.content, "created_at": now,
     })
 
-    context, was_compacted = _build_context(conv_id, req.content)
+    ctx = get_context()
+    tenant_id = _ctx_tenant_id(ctx)
+    pipeline = get_pipeline()
 
     msg_id = str(uuid.uuid4())
 
@@ -148,17 +173,38 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
         full_response = ""
         token_idx = 0
         try:
-            async for part in _generate_stream(context):
-                if "thinking" in part:
-                    yield {"event": "thinking", "data": json.dumps({"token": part["thinking"]})}
-                    continue
-                full_response += part["token"]
-                yield {"event": "token", "data": json.dumps({"token": part["token"], "index": token_idx})}
+            # Run the full RAG pipeline first, then stream the answer word-by-word
+            # so the UI keeps the live-typing feel without changing the protocol.
+            result = await pipeline.execute(QueryRequest(
+                tenant_id=tenant_id,
+                query=req.content,
+                user_groups=ctx.user_groups if ctx else [],
+            ))
+            full_response = result.answer
+
+            citations = [
+                {
+                    "index": c.index,
+                    "chunk_id": str(c.chunk_id),
+                    "doc_id": str(c.doc_id),
+                    "title": c.title,
+                    "snippet": c.content_snippet,
+                    "score": c.relevance_score,
+                    "page_number": c.page_number,
+                }
+                for c in (result.citations or [])
+            ]
+
+            # Stream answer tokens (word-by-word)
+            words = full_response.split(" ")
+            for i, word in enumerate(words):
+                token = word + (" " if i < len(words) - 1 else "")
+                yield {"event": "token", "data": json.dumps({"token": token, "index": token_idx})}
                 token_idx += 1
 
             assistant_msg = {
                 "id": msg_id, "role": "assistant", "content": full_response,
-                "citations": [], "created_at": datetime.now(timezone.utc).isoformat(),
+                "citations": citations, "created_at": datetime.now(timezone.utc).isoformat(),
             }
             _messages[conv_id].append(assistant_msg)
             _store[conv_id]["message_count"] = len(_messages[conv_id])
@@ -169,9 +215,10 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
             yield {"event": "done", "data": json.dumps({
                 "message_id": msg_id,
                 "total_tokens": token_idx,
-                "compacted": was_compacted,
+                "citations": citations,
             })}
         except Exception as e:
+            logger.exception("Chat stream failed")
             yield {"event": "error", "data": json.dumps({"message": str(e)})}
 
     return EventSourceResponse(event_stream())
@@ -235,29 +282,15 @@ async def _generate_sync(prompt: str) -> str:
         return resp.json()["choices"][0]["message"]["content"]
 
 
-async def _generate_stream(prompt: str) -> AsyncGenerator[str, None]:
-    import httpx
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        async with client.stream(
-            "POST", f"{DEEPSEEK_BASE}/chat/completions",
-            headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}", "Content-Type": "application/json"},
-            json={"model": MODEL, "messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "max_tokens": 4096, "stream": True},
-        ) as resp:
-            resp.raise_for_status()
-            async for line in resp.aiter_lines():
-                if line.startswith("data: ") and line[6:] not in ("[DONE]", ""):
-                    try:
-                        chunk = json.loads(line[6:])
-                        delta = chunk.get("choices", [{}])[0].get("delta", {})
-                        # Reasoning models (e.g. deepseek-v4-pro) stream the chain of
-                        # thought as reasoning_content before the actual answer.
-                        # Forward both so the UI can show live progress instead of
-                        # a long silent wait followed by the whole answer at once.
-                        reasoning = delta.get("reasoning_content") or ""
-                        content = delta.get("content") or ""
-                        if reasoning:
-                            yield {"thinking": reasoning}
-                        if content:
-                            yield {"token": content}
-                    except (json.JSONDecodeError, KeyError, IndexError):
-                        continue
+def _ctx_tenant_id(ctx) -> UUID:
+    """Resolve tenant_id from request context, falling back to the POC tenant."""
+    default = UUID("00000000-0000-0000-0000-000000000001")
+    if ctx is None:
+        return default
+    tenant_id = getattr(ctx, "tenant_id", None)
+    if not tenant_id or tenant_id in ("unknown", ""):
+        return default
+    try:
+        return UUID(tenant_id)
+    except ValueError:
+        return default
