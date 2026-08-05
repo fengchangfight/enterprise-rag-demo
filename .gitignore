@@ -23,6 +23,9 @@ vendor/
 # Docker
 *.log
 
+# Large binary wheels (e.g. torch CPU wheel cached for reranker builds)
+*.whl
+
 # Environment
 infrastructure/.env
 .env

@@ -424,13 +424,14 @@ async def embed_batch(req: EmbedRequest):
 - Consumes: `normalized.documents`
 - Produces: `chunked.text`
 - Logic:
-  1. Sliding window: 512 tokens, 128 overlap
-  2. Preserve section hierarchy (markdown headers)
-  3. Respect paragraph boundaries (split on `\n\n`)
-  4. Detect chunk type: paragraph, table, list, code
-  5. Enrich with ACL tags from parent doc
-  6. Publish to `chunked.text`
-- Chunking strategy: "semantic" by default, can be overridden in pipeline config
+  1. Element-aware chunking: uses parsed `content_elements` when available; falls back to paragraph-based chunking for legacy documents.
+  2. Sliding window: configurable `chunk_size_chars` / `chunk_overlap_chars` from pipeline config.
+  3. Respect element boundaries (tables, lists, paragraphs) — never splits inside an element unless it exceeds chunk size.
+  4. **Table-aware chunking**: `Table` elements are treated as headers; each `TableRow` is prepended with its header so every table chunk is self-contained (e.g. `Rank | State | Population\n1 | Alabama | 4849377`).
+  5. Detect chunk type: `paragraph`, `table`, `list`, `code` and persist it in `chunks.chunk_type`.
+  6. Content-hash dedup: reuse existing chunk IDs when content is unchanged across re-crawls.
+  7. Enrich with ACL tags from parent doc.
+  8. Publish a lightweight doc-level event to `chunked.text` (chunk lists are not sent over Kafka).
 
 ### Embedding Worker
 - Consumes: `chunked.text`
@@ -453,7 +454,51 @@ async def embed_batch(req: EmbedRequest):
 
 ---
 
-## 12. Query API Orchestration (Custom Python)
+## 12. Reranker Service (Cross-Encoder)
+
+**Image**: custom build  
+**Port**: 8500  
+**Container**: `rag-reranker-service`
+
+### Endpoint:
+```
+POST /rerank
+GET  /health
+```
+
+### Model:
+- `cross-encoder/ms-marco-MiniLM-L-6-v2` (configurable via `RERANKER_MODEL`)
+- Loaded lazily on first request and cached for the worker lifetime
+- Model cache persisted in Docker volume `reranker_model_cache`
+
+### Request/Response:
+```json
+// POST /rerank
+{
+  "query": "What is the KTREE transform in RFC 9227?",
+  "passages": ["...chunk 1...", "...chunk 2..."],
+  "return_passages": false
+}
+
+// Response
+{
+  "model": "cross-encoder/ms-marco-MiniLM-L-6-v2",
+  "results": [
+    {"index": 0, "score": 8.92},
+    {"index": 1, "score": 2.14}
+  ],
+  "latency_ms": 42.5
+}
+```
+
+### Integration:
+- `query-api` calls the reranker service after hybrid retrieval and ACL pre-filter.
+- If the service is unavailable, `query-api` falls back to the previous lightweight MMR heuristic.
+- The top reranked chunks are passed to the LLM generator.
+
+---
+
+## 13. Query API Orchestration (Custom Python)
 
 ### Pipeline Executor (`orchestration/pipeline.py`)
 ```python
@@ -504,15 +549,16 @@ class RAGPipeline:
 
 ### Components:
 - **QueryRewriter**: LLM-based query expansion, acronym resolution
-- **HybridRetriever**: Parallel Qdrant ANN + pgvector FTS, RRF fusion
-- **Reranker**: Cross-encoder scoring, returns top-k
-- **Generator**: LiteLLM client with streaming support, fallback chain
-- **ACLFilter**: Tag-based ACL pre-filter (Qdrant + PostgreSQL) with local secondary check
-- **PresidioRedactor**: Analyzer + Anonymizer for PII masking
+- **HybridRetriever**: Parallel Qdrant ANN + PostgreSQL FTS, RRF / weighted fusion across multiple retrieval targets
+- **Reranker**: Dedicated `reranker-service` running `cross-encoder/ms-marco-MiniLM-L-6-v2`; query-api falls back to a lightweight MMR heuristic if the service is unavailable
+- **Generator**: LiteLLM client with streaming support, model routing, and fallback chain
+- **ACLFilter**: Tag-based ACL pre-filter (Qdrant + PostgreSQL) with local secondary check; groups parsed from Keycloak JWT `groups` claim
+- **ConfidenceGate**: Combines retrieval confidence (top reranked scores) and answer confidence (lexical + bigram + numeric overlap) to reject likely hallucinations
+- **PresidioRedactor**: Analyzer + Anonymizer for optional PII masking at query time
 
 ---
 
-## 13. Presidio (PII Redaction) — Dual-Layer Defense
+## 14. Presidio (PII Redaction) — Dual-Layer Defense
 
 **Images**:
 - `mcr.microsoft.com/presidio-analyzer:2.2`
@@ -564,7 +610,7 @@ LLM generated response
 
 ---
 
-## 14. Observability Stack
+## 15. Observability Stack
 
 ### Prometheus (`prom/prometheus:v2.53.0`)
 - Scrapes all services at `/metrics` every 15s

@@ -62,6 +62,7 @@ services:
       ACL_ENABLED: "true"
       SMART_ROUTING_ENABLED: "true"
       RERANKER_ENABLED: "true"
+      RERANKER_SERVICE_URL: http://reranker-service:8500
 
   ingestion-api:
     <<: *production
@@ -77,6 +78,15 @@ services:
     <<: *production
     deploy:
       replicas: 2
+
+  reranker-service:
+    <<: *production
+    deploy:
+      replicas: 2
+    environment:
+      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
+      RERANKER_CACHE_DIR: /app/models
+      PORT: "8500"
 
   normalizer-worker:
     <<: *production

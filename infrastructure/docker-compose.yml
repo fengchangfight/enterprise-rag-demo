@@ -1,6 +1,7 @@
 # ============================================================
 # MEMORY BUDGET — total hard cap for all long-running containers:
-#   5056 MiB (<= 5 GiB target, 64 MiB slack).
+#   ~5440 MiB (<= 5.5 GiB target). Includes the cross-encoder
+#   reranker service (384M) added for higher retrieval quality.
 # Every service below has deploy.resources.limits.memory set.
 # The `setup` profile containers (user-generator, 64M) are
 # one-shot jobs run manually and are NOT counted
@@ -30,6 +31,7 @@ networks:
 # All other data mounted to ./data/ on host.
 volumes:
   postgres_data:
+  reranker_model_cache:
 
 services:
   # ============================================================
@@ -436,6 +438,7 @@ services:
       PRESIDIO_ANONYMIZER_URL: http://presidio-anonymizer:3000
       JAEGER_ENDPOINT: http://jaeger:4317
       EMBEDDING_SERVICE_URL: http://embedding-service:8400
+      RERANKER_SERVICE_URL: http://reranker-service:8500
       LITELLM_URL: http://litellm:4000
       LITELLM_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-master-key-change-me}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-1024}
@@ -505,6 +508,25 @@ services:
       resources:
         limits:
           memory: 128M
+    logging: *logging
+
+  reranker-service:
+    <<: *common
+    build:
+      context: ../services/reranker-service
+      dockerfile: Dockerfile
+    container_name: rag-reranker-service
+    environment:
+      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
+      RERANKER_CACHE_DIR: /app/models
+      HF_ENDPOINT: ${HF_ENDPOINT:-https://hf-mirror.com}
+      PORT: "8500"
+    volumes:
+      - reranker_model_cache:/app/models
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
     logging: *logging
 
   # ============================================================

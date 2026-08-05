@@ -54,6 +54,47 @@ def _make_chunk(text: str, chunk_idx: int, elem_types: list[str]) -> dict:
     }
 
 
+def _preprocess_table_elements(elements: list[dict]) -> list[dict]:
+    """Make table rows self-contained by prepending the detected header.
+
+    A `Table` element is treated as the header. Each following `TableRow` gets
+    the header text and header list injected into its text/metadata so that
+    even a single-row chunk carries full column context.
+    """
+    processed: list[dict] = []
+    current_header_text: str | None = None
+    current_headers: list[str] | None = None
+
+    for elem in elements:
+        etype = elem.get("type", "NarrativeText")
+        text = (elem.get("text") or "").strip()
+        if not text:
+            continue
+
+        if etype == "Table":
+            current_header_text = text
+            current_headers = (elem.get("metadata") or {}).get("headers")
+            processed.append(elem)
+            continue
+
+        if etype == "TableRow" and current_header_text:
+            meta = dict(elem.get("metadata") or {})
+            meta["headers"] = current_headers
+            processed.append({
+                **elem,
+                "text": f"{current_header_text}\n{text}",
+                "metadata": meta,
+            })
+            continue
+
+        # Non-table element: clear table context.
+        current_header_text = None
+        current_headers = None
+        processed.append(elem)
+
+    return processed
+
+
 def chunk_elements(
     elements: list[dict],
     chunk_size_chars: int,
@@ -65,7 +106,11 @@ def chunk_elements(
     element of chunk N becomes the first element of chunk N+1 (no character-level
     fragmenting), preserving type info in every chunk. Set chunk_overlap_chars=0
     to disable overlap entirely.
+
+    Table rows are pre-processed so each row includes the table header, making
+    the resulting chunks self-contained for semantic search and aggregation.
     """
+    elements = _preprocess_table_elements(elements)
     if not elements:
         return []
 
@@ -307,6 +352,14 @@ async def main():
                 new_ids.append(cid)
 
                 source_elems = c.get("source_elements", [])
+                chunk_type = "paragraph"
+                if any(t in ("Table", "TableRow") for t in source_elems):
+                    chunk_type = "table"
+                elif any(t in ("List", "ListItem") for t in source_elems):
+                    chunk_type = "list"
+                elif any(t == "Code" for t in source_elems):
+                    chunk_type = "code"
+
                 chunk_meta = {
                     "section_title": title,
                     "source_elements": source_elems,
@@ -315,28 +368,31 @@ async def main():
                 await conn.execute(
                     """INSERT INTO chunks (id, doc_id, tenant_id, chunk_index, content,
                        content_hash, token_count, chunk_type, classification, acl_tags, metadata)
-                       VALUES ($1, $2, $3, $4, $5, $6, $7, 'paragraph', $8, $9, $10)
+                       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
                        ON CONFLICT (id) DO UPDATE SET
                        chunk_index = EXCLUDED.chunk_index,
                        content = EXCLUDED.content,
                        content_hash = EXCLUDED.content_hash,
                        token_count = EXCLUDED.token_count,
+                       chunk_type = EXCLUDED.chunk_type,
                        metadata = EXCLUDED.metadata""",
                     uuid.UUID(cid), uuid.UUID(doc_id),
                     uuid.UUID(tenant_id) if tenant_id else None,
                     c["chunk_index"], content, content_hash, c["token_count"],
-                    classification, json.dumps(acl_tags), json.dumps(chunk_meta),
+                    chunk_type, classification, json.dumps(acl_tags), json.dumps(chunk_meta),
                 )
                 chunk_refs.append({
                     "chunk_id": cid,
                     "chunk_index": c["chunk_index"],
                     "token_count": c["token_count"],
+                    "chunk_type": chunk_type,
                     "metadata": {
                         "acl_tags": acl_tags,
                         "classification": classification,
                         "section_title": title,
                         "source_elements": source_elems,
                         "element_count": len(source_elems),
+                        "chunk_type": chunk_type,
                     },
                 })
 

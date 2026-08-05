@@ -64,14 +64,25 @@ def _parse_docx(raw: bytes) -> List[dict]:
             })
     # Tables
     for table in doc.tables:
-        for row in table.rows:
+        header_cells: list[str] | None = None
+        for row_idx, row in enumerate(table.rows):
             cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-            if cells:
-                elements.append({
-                    "type": "NarrativeText",
-                    "element_id": str(uuid.uuid4()),
-                    "text": " | ".join(cells),
-                })
+            if not cells:
+                continue
+            if row_idx == 0:
+                header_cells = cells
+                elem_type = "Table"
+            else:
+                elem_type = "TableRow"
+            elements.append({
+                "type": elem_type,
+                "element_id": str(uuid.uuid4()),
+                "text": " | ".join(cells),
+                "metadata": {
+                    "row_index": row_idx,
+                    "headers": header_cells or cells,
+                },
+            })
     return elements
 
 
@@ -98,6 +109,18 @@ def _parse_pptx(raw: bytes) -> List[dict]:
 
 # ── XLSX ─────────────────────────────────────────────────────────
 
+def _row_values(row) -> list[str]:
+    """Extract non-empty string values from an openpyxl row."""
+    values = []
+    for v in row:
+        if v is None:
+            continue
+        s = str(v).strip()
+        if s:
+            values.append(s)
+    return values
+
+
 def _parse_xlsx(raw: bytes) -> List[dict]:
     from openpyxl import load_workbook
 
@@ -105,14 +128,36 @@ def _parse_xlsx(raw: bytes) -> List[dict]:
     elements = []
     for sheet_name in wb.sheetnames:
         ws = wb[sheet_name]
-        for row in ws.iter_rows(values_only=True):
-            values = [str(v).strip() for v in row if v is not None and str(v).strip()]
-            if values:
+        header_values: list[str] | None = None
+        for row_idx, row in enumerate(ws.iter_rows(values_only=True), start=1):
+            values = _row_values(row)
+            if not values:
+                continue
+            if row_idx == 1:
+                # First non-empty row is treated as the header.
+                header_values = values
                 elements.append({
-                    "type": "NarrativeText",
+                    "type": "Table",
                     "element_id": str(uuid.uuid4()),
                     "text": " | ".join(values),
+                    "metadata": {
+                        "sheet_name": sheet_name,
+                        "row_index": 0,
+                        "headers": values,
+                    },
                 })
+                continue
+            # Data rows carry the header in metadata so chunkers can prepend it.
+            elements.append({
+                "type": "TableRow",
+                "element_id": str(uuid.uuid4()),
+                "text": " | ".join(values),
+                "metadata": {
+                    "sheet_name": sheet_name,
+                    "row_index": row_idx,
+                    "headers": header_values or values,
+                },
+            })
     wb.close()
     return elements
 

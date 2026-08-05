@@ -1,5 +1,37 @@
 # Checkpoint Summary — 2026-08-05
 
+## Query Pipeline 质量提升（向 99% 成功率推进）
+
+### 1. 改动
+- **新增 Reranker Service** (`services/reranker-service/`)
+  - 独立容器 `rag-reranker-service`，运行 `cross-encoder/ms-marco-MiniLM-L-6-v2`。
+  - 暴露 `POST /rerank` 和 `GET /health`；模型懒加载并缓存在命名卷 `reranker_model_cache`。
+  - Dockerfile 使用 CPU-only PyTorch，避免 CUDA 依赖膨胀。
+- **query-api 接入 cross-encoder reranker** (`services/query-api/app/orchestration/pipeline.py`)
+  - `_rerank` 现在优先调用 `reranker-service`。
+  - 服务不可用时自动回退到原有 MMR 启发式，保证可用性。
+  - 新增 `RERANKER_SERVICE_URL` 环境变量，已在 `docker-compose.yml` 中配置。
+- **表格数据 chunk 策略优化**
+  - `services/doc-parser/app/main.py`：解析 XLSX / DOCX 表格时，把第一行识别为 `Table`（表头），后续行识别为 `TableRow`，并把表头写入每行 metadata。
+  - `services/ingestion-workers/app/chunker_worker.py`：
+    - 预处理表格元素，把表头文本 prepend 到每一行，确保每个 table chunk 自包含（如 `Rank | State | Population\n1 | Alabama | 4849377`）。
+    - 根据 source element 类型设置 `chunks.chunk_type`（`paragraph`/`table`/`list`/`code`）。
+- **Answer confidence 改进** (`services/query-api/app/orchestration/confidence.py`)
+  - 从简单 5+ 字符 unigram overlap 改为混合信号：unigram + bigram overlap（按词 specificity 加权）+ 数字/实体精确匹配 + context coverage。
+  - 对 paraphrase 和表格问答更友好，降低误拒率。
+- **基础设施**
+  - `infrastructure/docker-compose.yml`：新增 `reranker-service`（384M 内存限制）、`reranker_model_cache` 卷、query-api 增加 `RERANKER_SERVICE_URL`。
+  - 内存预算注释更新为包含 reranker 服务。
+
+### 2. 文档
+- `docs/04-component-details.md`：新增 Reranker Service 章节，更新 Chunker Worker 描述，更新 Query API Orchestration 组件列表。
+
+### 3. 验证状态
+- 镜像构建中；构建完成后需重启 `rag-query-api`、`rag-reranker-service`、worker 容器并重新测试 sample queries。
+- 表格 chunk 策略生效于**新 crawl** 的文档；已存在的索引不会自动变更。
+
+---
+
 ## Query Pipeline 评估与 ACL/认证修复
 
 ### 1. 发现的问题

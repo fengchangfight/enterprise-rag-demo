@@ -65,6 +65,7 @@ LITELLM_URL = os.getenv("LITELLM_URL", "http://localhost:4000")
 PRESIDIO_ANALYZER_URL = os.getenv("PRESIDIO_ANALYZER_URL", "http://localhost:8500")
 PRESIDIO_ANONYMIZER_URL = os.getenv("PRESIDIO_ANONYMIZER_URL", "http://localhost:8501")
 EMBEDDING_SERVICE_URL = os.getenv("EMBEDDING_SERVICE_URL", "http://localhost:8400")
+RERANKER_SERVICE_URL = os.getenv("RERANKER_SERVICE_URL", "http://localhost:8500")
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "0"))  # 0 = auto-detect
 DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "deepseek-standard")
 RERANKER_ENABLED = os.getenv("RERANKER_ENABLED", "true").lower() == "true"
@@ -691,7 +692,33 @@ class RAGPipeline:
     async def _rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
         if not chunks:
             return []
-        query_lower, query_terms = query.lower(), set(query.lower().split())
+
+        # Try the dedicated cross-encoder reranker service first.
+        try:
+            passages = [c.content for c in chunks]
+            resp = await self.http.post(
+                f"{RERANKER_SERVICE_URL}/rerank",
+                json={"query": query, "passages": passages, "return_passages": False},
+                timeout=120.0,
+            )
+            if resp.status_code == 200:
+                data = resp.json()
+                scored = {r["index"]: r["score"] for r in data["results"]}
+                for idx, c in enumerate(chunks):
+                    c.score = scored.get(idx, c.score)
+                ranked = sorted(chunks, key=lambda c: c.score, reverse=True)
+                logger.info(
+                    "Cross-encoder rerank: %d chunks, top_score=%.4f, latency_ms=%.2f",
+                    len(ranked), ranked[0].score if ranked else 0,
+                    data.get("latency_ms", 0),
+                )
+                return ranked[:10]
+            logger.warning("Reranker service returned %d, falling back to MMR", resp.status_code)
+        except Exception as e:
+            logger.warning("Reranker service call failed: %s, falling back to MMR", e)
+
+        # Fallback: lightweight MMR-style heuristic when reranker is unavailable.
+        query_terms = set(query.lower().split())
         for c in chunks:
             term_matches = sum(1 for t in query_terms if t in c.content.lower())
             if term_matches > 0:
@@ -709,7 +736,7 @@ class RAGPipeline:
                     if overlap > 0.7:
                         c.score *= 0.85
             remaining.sort(key=lambda c: c.score, reverse=True)
-        return ranked[:5]
+        return ranked[:10]
 
     def _build_prompt(self, query: str, context_chunks: list[str]) -> str:
         context_section = "\n".join(
