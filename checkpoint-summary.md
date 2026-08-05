@@ -96,13 +96,28 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 - **2026-08-04 修复 litellm healthcheck**：`/metrics` 返回 404 → 改为 `/health/readiness`，现状态 healthy
 - 机器重启后已重新拉起全部 19 个核心容器，各服务状态正常
 
-## 当前待验证状态
-- ingestion 历史数据已清空（`documents`/`chunks`/`ingestion_jobs` TRUNCATE、Qdrant collections 删除、MinIO raw-documents 清空、Kafka 5 个 ingestion topic 删除重建）
-- `vector_space` 方案已落库并 commit/push
-- Admin UI 已新增 **Crawl 10** 测试按钮
-- Crawl 10 全链路验证通过：10 docs → 129 chunks → 129 Qdrant points，无失败
-- Qdrant `indexing_threshold` 已调整为 1000（默认），indexer-worker 已 rebuild 并重启；现有 collection 已 PATCH 更新
-- 下一步：用户触发全量 crawl，监控 HNSW 建图（`indexed_vectors_count` 涨到等于 `points_count`）
+## 全量 Crawl 结果（2026-08-05）
+- Job ID: `b0311f3f-f43c-4c21-8b93-106cf6c1287a`
+- Status: `completed`
+- Total docs: **1004**
+- Successfully indexed docs: **859**
+- Failed docs: **145**
+- Qdrant collection: `rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024`
+- Qdrant points: **35,795**，indexed: **35,795**（HNSW 已完整构建）
+
+### 中途发现并修复的问题
+1. **NUL 字节导致 PG 写入失败**：37 个 docs 在 normalizer 阶段失败；已修复 `normalizer_worker.py`，对所有写入 PG 的 JSON/text 字段做 `\x00` 清理
+2. **Qdrant OOM**：256M 内存在 HNSW 建图时不够，Qdrant 被 kill，导致 indexer `Connection refused` 失败；内存调整为 **1G**
+3. **Indexer worker OOM**：单个 doc 产生 2145 chunks，256M 内存不足导致 indexer 被 kill；内存调整为 **512M**
+
+### 失败原因分布（约）
+- NUL 字节：37
+- Qdrant 挂掉导致 indexer 失败：~98
+- Chunker 失败：2
+- 其他：~8
+
+### 下一步
+再 trigger 一次全量 crawl 即可自动 retry 所有失败的 docs（doc_id deterministic，会覆盖旧记录；chunk embedding 会因 content-hash/embedding 缓存跳过大量重复计算）。
 
 ## 待做 / 已知问题
 - Chunker overlap 当两元素合起来超过 chunk_size 时退化为无 overlap（每个元素独立成 chunk），可接受
