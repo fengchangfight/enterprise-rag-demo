@@ -262,6 +262,8 @@ class HybridRetriever:
         tenant_id: str,
         top_k: int = 50,
         user_groups: list[str] | None = None,
+        vector_space: str | None = None,
+        embedding_model: str | None = None,
     ) -> list[RetrievedChunk]:
         """
         BM25-style retrieval via PostgreSQL full-text search.
@@ -283,17 +285,25 @@ class HybridRetriever:
                 safe_query = re.sub(r'[^\w\s]', ' ', query)
                 safe_query = ' '.join(safe_query.split())  # normalize whitespace
 
-                acl_filter = ""
+                extra_filters = ""
                 params = [safe_query, tenant_id, top_k]
                 if user_groups is not None:
                     params.append(user_groups)
-                    acl_filter = """
+                    extra_filters += """
                       AND (
                           c.acl_tags IS NULL
                           OR c.acl_tags = '[]'::jsonb
                           OR c.acl_tags ?| $4::text[]
                       )
                     """
+                if vector_space is not None:
+                    params.append(vector_space)
+                    idx = len(params)
+                    extra_filters += f" AND c.vector_space = ${idx}"
+                if embedding_model is not None:
+                    params.append(embedding_model)
+                    idx = len(params)
+                    extra_filters += f" AND c.embedding_model = ${idx}"
 
                 rows = await conn.fetch(
                     f"""
@@ -309,7 +319,7 @@ class HybridRetriever:
                     FROM chunks c, plainto_tsquery('english', $1) query
                     WHERE c.tenant_id = $2
                       AND c.tsv @@ query
-                    {acl_filter}
+                    {extra_filters}
                     ORDER BY rank DESC
                     LIMIT $3
                     """,
@@ -564,7 +574,10 @@ class HybridRetriever:
                 embedding_model=embedding_model,
                 user_groups=user_groups,
             ),
-            self._sparse_retrieve(query, tenant_id, sparse_top_k, user_groups=user_groups),
+            self._sparse_retrieve(
+                query, tenant_id, sparse_top_k, user_groups=user_groups,
+                vector_space=vector_space, embedding_model=embedding_model,
+            ),
         )
 
         # If one side returns nothing, return the other
