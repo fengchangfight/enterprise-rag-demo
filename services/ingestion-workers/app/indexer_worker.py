@@ -29,6 +29,7 @@ POSTGRES_URL = os.getenv("POSTGRES_URL", "postgresql://ragadmin:changeme_rag_202
 INPUT_TOPIC = "embeddings.events"
 OUTPUT_TOPIC = "indexing.events"
 GROUP_ID = "indexer-group"
+INDEXING_THRESHOLD = int(os.getenv("INDEXING_THRESHOLD", "1000"))
 
 
 def safe_name(value: str) -> str:
@@ -82,6 +83,9 @@ async def ensure_collection(
                 size=vector_size,
                 distance=models.Distance.COSINE,
             ),
+            optimizers_config=models.OptimizersConfigDiff(
+                indexing_threshold=INDEXING_THRESHOLD,
+            ),
         )
         # Create payload indexes
         for field in ("classification", "acl_tags", "source_type"):
@@ -93,7 +97,7 @@ async def ensure_collection(
                 )
             except Exception:
                 logger.debug("Payload index %s may already exist", field)
-        logger.info("Created collection %s (dim=%d)", coll_name, vector_size)
+        logger.info("Created collection %s (dim=%d, indexing_threshold=%d)", coll_name, vector_size, INDEXING_THRESHOLD)
         return True, None
 
 
