@@ -165,11 +165,18 @@ Step 4: REWRITE
   - Query decomposition (complex → multiple sub-queries)
   → Enriched query string
 
-Step 5: HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
-  Parallel:
+Step 5: MULTI-COLLECTION HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
+  Query API loads the tenant's active ingestion pipelines and derives all
+  searchable `(vector_space, embedding_model)` targets.
+  - If `retrieval.targets` is configured in the query pipeline, only that
+    subset is searched (must be a subset of ingestion-derived targets).
+  - Otherwise, all ingestion-derived targets are searched in parallel.
+  For each target:
+  - Generate query vector with the target's embedding model
   - BM25: PostgreSQL ts_rank (plainto_tsquery) → top-50
-  - Dense: Qdrant ANN (cosine similarity) → top-50
-  → Fusion: auto_weight | weighted_score | reciprocal_rank_fusion
+  - Dense: Qdrant ANN (cosine similarity) on the target collection → top-50
+  - Per-target fusion: auto_weight | weighted_score | reciprocal_rank_fusion
+  Cross-target fusion (RRF or weighted_score) deduplicates by chunk_id.
   → Circuit breaker protects Qdrant (3 failures → OPEN → HALF_OPEN probe)
 
 Step 6: ACL PRE-FILTER (retrieval layer)

@@ -132,6 +132,59 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 - `docs/08-audit-security-handbook.md`：安全事件示例改为 ACL 预过滤已生效
 - `docs/16-enterprise-directory.md`、`07-user-stories.md`：ACL 相关描述改为 tag-based
 
+## 多 Collection 并行检索 + 跨模型 Fusion（2026-08-05）
+
+### 1. 设计决策
+- **检索目标必须严格由 ingestion pipeline 推导**：query API 只查询那些已经在 `pipeline_registry` 中定义了 `(vector_space, embedding_model)` 的 collection，避免搜索不存在的 Qdrant collection。
+- **未配置时默认搜全部 ingestion targets**：租户若有多个 ingestion pipeline（未来 nextcloud + outline + gitea），会自动并行搜索所有 target。
+- **可选子集配置**：query pipeline config 中可写 `retrieval.targets`，只能是 ingestion-derived targets 的子集，非法 target 会被跳过并打 warning。
+- **跨 collection 融合**：支持 `rrf`（默认）和 `weighted_score`，按 `chunk_id` 去重。
+
+### 2. 新增/修改文件
+- 新增 `services/query-api/app/registry/store.py` + `__init__.py`
+  - `PipelineRegistryStore`：asyncpg 读取 `pipeline_registry`
+  - `RetrievalTarget` dataclass
+  - `get_ingestion_targets()`：从 active ingestion pipelines 提取所有 `(vector_space, embedding_model)`
+  - `validate_and_resolve_targets()`：校验/解析最终 target 列表
+- 修改 `services/query-api/app/orchestration/hybrid_retriever.py`
+  - 新增 `fuse_cross_collection()`：RRF / weighted_score，按 `chunk_id` 去重
+- 修改 `services/query-api/app/orchestration/pipeline.py`
+  - `execute()` 与公开 `retrieve()` 均走 `_multi_retrieve()`
+  - 对每个 target 用对应 embedding model 生成 query vector，并行搜索 Qdrant + PG BM25
+  - response metadata 增加 `retrieval_targets` 和 `collections_searched`
+- 修改 `services/query-api/app/main.py`
+  - shutdown 事件显式关闭全局 `_pipeline`，释放 registry pool 等资源
+
+### 3. Collection 命名与路由
+```
+rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
+# 例：rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024
+```
+
+### 4. 配置示例（query pipeline config）
+```json
+{
+  "retriever": { "fusion": { "method": "auto_weight" } },
+  "retrieval": {
+    "targets": [
+      { "vector_space": "general", "embedding_model": "zhipu-embedding-2", "weight": 1.0 }
+    ],
+    "cross_collection_fusion": { "method": "rrf", "k": 60 }
+  }
+}
+```
+
+### 5. 验证
+- Commit: `41c0477`
+- 已 push 到 `origin master`
+- 实测 `POST /api/v1/query` 返回 metadata 包含：
+  ```json
+  {
+    "retrieval_targets": [{"vector_space":"general","embedding_model":"zhipu-embedding-2"}],
+    "collections_searched": ["general/zhipu-embedding-2"]
+  }
+  ```
+
 ## 启动与运维备注
 - 关键服务启动命令：`docker compose -f infrastructure/docker-compose.yml up -d`
 - `redpanda-console` 因 docker.io 拉取问题暂未启动，不影响核心链路

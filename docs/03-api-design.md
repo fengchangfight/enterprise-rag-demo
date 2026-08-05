@@ -245,7 +245,11 @@ POST /api/v1/query
     "prompt_tokens": 1240,
     "completion_tokens": 156,
     "latency_ms": 2340,
-    "trace_id": "opentelemetry-trace-id"
+    "trace_id": "opentelemetry-trace-id",
+    "retrieval_targets": [
+      {"vector_space": "general", "embedding_model": "zhipu-embedding-2"}
+    ],
+    "collections_searched": ["general/zhipu-embedding-2"]
   }
 }
 ```
@@ -284,7 +288,38 @@ event: error
 data: {"code": "llm_timeout", "message": "LLM request timed out after 30s"}
 ```
 
-### 3.3 Query History
+### 3.3 Multi-Collection Retrieval Configuration
+
+Query pipeline config can optionally restrict or configure cross-collection search:
+
+```json
+{
+  "pipeline_config": {
+    "retriever": {
+      "fusion": {
+        "method": "auto_weight",
+        "final_k": 20
+      }
+    },
+    "retrieval": {
+      "targets": [
+        { "vector_space": "general", "embedding_model": "zhipu-embedding-2", "weight": 1.0 }
+      ],
+      "cross_collection_fusion": {
+        "method": "rrf",
+        "k": 60
+      }
+    }
+  }
+}
+```
+
+Rules:
+- `retrieval.targets` is optional. When omitted, all active ingestion pipeline targets are searched.
+- Each target must match a `(vector_space, embedding_model)` combination defined by an active ingestion pipeline; unknown targets are skipped.
+- `weight` scales the target's score during cross-collection fusion.
+
+### 3.4 Query History
 
 ```
 GET /api/v1/queries?tenant_id=uuid&user_id=uuid&cursor=xxx&limit=20
@@ -307,7 +342,7 @@ GET /api/v1/queries?tenant_id=uuid&user_id=uuid&cursor=xxx&limit=20
 }
 ```
 
-### 3.4 Feedback
+### 3.5 Feedback
 
 ```
 POST /api/v1/query/{query_id}/feedback

@@ -137,6 +137,10 @@ optimizers:
 - Pre-filter by `classification` and ACL tags **before** ANN
   - ACL filter: `must: { min_should: [is_empty acl_tags, match any user_groups] }`
 - Payload includes `content` field for displaying snippets without PG lookup
+- Query API derives searchable collections from active ingestion pipelines:
+  - Each `(vector_space, embedding_model)` combination becomes one retrieval target
+  - Query vector is generated with the target's embedding model
+  - Multiple targets are searched in parallel and fused across collections
 
 ---
 
