@@ -40,7 +40,6 @@ bash scripts/generate-sample-data.sh
 #    - Redpanda:     http://localhost:8085
 #    - MinIO:        http://localhost:9001
 #    - Keycloak:     http://localhost:8081
-#    - OpenFGA:      http://localhost:3002/playground
 ```
 
 ---
@@ -53,13 +52,12 @@ bash scripts/generate-sample-data.sh
 ► Demo: "22 services, one command. Watch them come up."
 
 $ docker compose -f infrastructure/docker-compose.yml up -d
-[+] Running 22/22
+[+] Running 21/21
  ✔ Container rag-postgres       Healthy
  ✔ Container rag-redpanda       Healthy
  ✔ Container rag-minio          Healthy
  ✔ Container rag-qdrant         Healthy
  ✔ Container rag-keycloak       Healthy
- ✔ Container rag-openfga        Healthy
  ✔ Container rag-ollama         Healthy
  ✔ Container rag-litellm        Healthy
  ✔ Container rag-presidio-analyzer  Healthy
@@ -83,7 +81,6 @@ $ bash scripts/health-check.sh
   ✅ rag-qdrant
   ✅ rag-minio
   ✅ rag-keycloak
-  ✅ rag-openfga
   ✅ rag-ollama
   ✅ rag-litellm
   ✅ rag-presidio-analyzer
@@ -95,7 +92,7 @@ $ bash scripts/health-check.sh
   ✅ rag-prometheus
   ✅ rag-grafana
   ✅ rag-jaeger
-  === Results: 17 passed, 0 failed ===
+  === Results: 16 passed, 0 failed ===
 ```
 
 ### 1.2 Pre-Seeded Data
@@ -601,9 +598,10 @@ $ curl -s -X POST http://localhost/api/v1/query \
 }
 ```
 
-**Key message**: "Eve can't read Engineering documents. All 20 retrieved chunks
-were denied by OpenFGA. The system doesn't just hide restricted content—it
-explicitly tells you why you can't see it."
+**Key message**: "Eve can't read Engineering documents. The Qdrant and
+PostgreSQL ACL pre-filters ensured no restricted chunks were even retrieved;
+the local ACLFilter confirmed the denial. The system doesn't just hide
+restricted content—it explicitly tells you why you can't see it."
 
 ### 5.5 PII Redaction — Real-Time Demo
 

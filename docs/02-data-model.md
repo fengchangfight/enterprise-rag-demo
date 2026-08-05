@@ -169,6 +169,9 @@ CREATE INDEX idx_chunks_embedding ON chunks
 ALTER TABLE chunks ADD COLUMN tsv tsvector
     GENERATED ALWAYS AS (to_tsvector('english', content)) STORED;
 CREATE INDEX idx_chunks_fts ON chunks USING GIN(tsv);
+
+-- ACL pre-filter index (supports `acl_tags ?| $groups`)
+CREATE INDEX idx_chunks_acl_tags ON chunks USING GIN(acl_tags);
 ```
 
 #### ingestion_jobs

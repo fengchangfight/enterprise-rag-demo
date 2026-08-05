@@ -17,7 +17,6 @@ Zero local GPU needed. ~3GB RAM total.
 | Qdrant | rag-qdrant | running | 6333/6334 |
 | Keycloak | rag-keycloak | running | 8081 |
 | Redis | rag-redis | healthy | 6379 |
-| OpenFGA | rag-openfga | healthy | 8082/3002 |
 | LiteLLM | rag-litellm | healthy | 4000 |
 | Presidio Analyzer | rag-presidio-analyzer | healthy | 8500 |
 | Presidio Anonymizer | rag-presidio-anonymizer | healthy | 8501 |
@@ -38,9 +37,8 @@ Zero local GPU needed. ~3GB RAM total.
 | Outline Wiki | rag-outline | running | 3003 |
 | Gitea | rag-gitea | running | 3004 |
 
-**+ 2 setup containers (profile: setup):**
+**+ 1 setup container (profile: setup):**
 | User Generator | rag-user-generator | on-demand | — |
-| ACL Seeder | rag-acl-seeder | on-demand | — |
 
 ## Data That Exists
 
@@ -50,7 +48,7 @@ Zero local GPU needed. ~3GB RAM total.
 | Users | 6,070 | PostgreSQL (10K targeted, duplicates deduped) |
 | Representative Keycloak users | 28 | Keycloak realm (alice.chen, bob.martinez, dave.thompson, frank.okonkwo, ...) |
 | Org groups | 40+ | PostgreSQL (divisions, departments, teams) |
-| OpenFGA ACL tuples | 0 | Not yet seeded |
+| Tag-based ACL rules | Derived from source folders | Stored on chunks.acl_tags and Qdrant payload |
 | Documents ingested | 0 | Not yet ingested |
 | Qdrant collections | 0 | Created on first ingest |
 
@@ -82,12 +80,10 @@ docker compose -f infrastructure/docker-compose.yml up -d
 # First-time setup (run once)
 docker compose -f infrastructure/docker-compose.yml --profile setup run --rm user-generator
 docker exec -i rag-postgres psql ... < (generated SQL)
-docker run --rm --network ragpipeline_ragpipeline-net openfga/openfga migrate ...
-docker compose -f infrastructure/docker-compose.yml --profile setup run --rm acl-seeder
 ```
 
-> **Important**: After `down -v`, OpenFGA migrations must be re-run.
-> See troubleshooting section in `05-deployment.md`.
+> **Note**: ACL is tag-based and lives in PostgreSQL/Qdrant; no external ACL
+> engine migrations are required after `down -v`.
 
 ## Production Migration Path
 
@@ -101,7 +97,7 @@ docker compose -f infrastructure/docker-compose.yml --profile setup run --rm acl
 | PostgreSQL local | → | RDS / Cloud SQL | Connection string |
 | Qdrant single node | → | Qdrant Cloud / cluster | Connection string |
 | MinIO local | → | AWS S3 | Endpoint config |
-| OpenFGA single | → | OpenFGA cluster / Auth0 FGA | Connection string |
+| Tag-based ACL | → | External ABAC / OpenFGA (if needed) | Authorization service integration |
 | Outline Wiki | → | Confluence | Connector API change |
 | Gitea | → | GitHub Enterprise / GitLab | Connector API change |
 | Traefik file provider | → | Traefik IngressRoute (K8s CRD) | Config format |
@@ -113,7 +109,6 @@ Zero code changes required. Only deployment config and connection strings.
 
 - [ ] Seed content into Outline Wiki (policies, runbooks, postmortems)
 - [ ] Seed content into Gitea (repos, issues, wiki pages)  
-- [ ] Run ACL seeder (200K+ OpenFGA tuples)
 - [ ] Register data sources via Ingestion API
 - [ ] Trigger full ingestion (70+ documents → ~3000 chunks)
 - [ ] Verify ACL enforcement (cross-department deny, cross-tenant deny)

@@ -165,14 +165,6 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
 
        [
          {
-           "chunk_id": "chu-001",
-           "doc_id": "doc-eng-comp-2026",
-           "title": "Engineering Compensation Bands FY2026",
-           "classification": "restricted",
-           "acl_tags": ["dept:hr", "role:vp"],
-           "score": 0.89
-         },
-         {
            "chunk_id": "chu-002",
            "doc_id": "doc-eng-career",
            "title": "Engineering Career Ladder",
@@ -182,9 +174,9 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
          }
        ]
 
-       → doc-eng-comp-2026 is classified "restricted" with acl_tags ["dept:hr", "role:vp"].
-         Dave is in "dept:engineering", role "manager".
-         He should NOT have seen this. ⚠️
+       → The restricted doc `doc-eng-comp-2026` does NOT appear in the
+         retrieved chunks. The Qdrant and PostgreSQL pre-filters already
+         excluded it using Dave's group scope (`dept:engineering`). ✅
 
 14:15  Frank traces the ACL decision:
 
@@ -194,24 +186,12 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
          AND details->>'doc_id' = 'doc-eng-comp-2026'
          AND created_at BETWEEN '2026-07-24 13:45:20' AND '2026-07-24 13:45:25';
 
-       Returns:
-       ┌──────────────────────────────────────────────────────────────────┐
-       │ event_type:  acl_check                                           │
-       │ details: {                                                       │
-       │   "user_id": "dave-thompson",                                    │
-       │   "doc_id": "doc-eng-comp-2026",                                 │
-       │   "relation": "can_read",                                        │
-       │   "openfga_result": false,                                       │
-       │   "reason": "user dept=engineering, required dept=hr or role=vp",│
-       │   "decision": "denied"                                           │
-       │ }                                                                │
-       └──────────────────────────────────────────────────────────────────┘
+       Returns: 0 rows.
 
-       → OpenFGA correctly DENIED access. ✅
+       → Because the restricted chunk was never retrieved, no per-chunk ACL
+         check was even necessary. The pre-filter acted at the retrieval layer.
 
-14:20  But wait — if ACL denied it, how did the chunk end up in the response?
-
-       Frank checks the reranked_chunks:
+14:20  Frank checks the reranked_chunks:
 
        [
          {
@@ -222,7 +202,7 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
          }
        ]
 
-       → Only chu-002 passed ACL filter. chu-001 was correctly stripped.
+       → Only the authorized chunk remains.
 
        Frank checks the final_context sent to LLM:
        "Context: [Source 1] Engineering Career Ladder: Senior engineers are
@@ -237,23 +217,11 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
 
 14:25  Frank's conclusion:
 
-       ✅ ACL correctly denied access to the restricted compensation document
-       ✅ The restricted chunk was stripped before reaching the LLM
+       ✅ ACL pre-filter prevented the restricted chunk from being retrieved
+       ✅ No per-chunk ACL denial was needed
        ✅ The LLM's response only referenced the authorized career ladder doc
        ✅ No data leaked
-       ✅ The system's response was honest: "does not specify exact salary ranges"
-
-       ❌ One issue: the query retrieved the restricted chunk from Qdrant
-          before ACL filtering. The vector search itself returned a restricted
-          document. This means the embedding of the restricted doc is close
-          to the query's embedding. Should the embedding itself be considered
-          a form of information leakage?
-
-       Frank files a LOW-severity finding:
-       "Pre-filter Qdrant queries by user's ACL scope to avoid retrieving
-        restricted chunks entirely. Currently, ACL is post-retrieval only.
-        Adding a pre-filter would prevent the vector DB from even returning
-        restricted chunks."
+       ✅ The previous LOW-severity finding (post-filter retrieval gap) is now RESOLVED
 
 14:30  Frank writes the incident report:
        """
@@ -266,27 +234,28 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
          13:45:22.150 — JWT validated (Keycloak)
          13:45:22.200 — Input guard: ALLOW (legitimate query)
          13:45:22.300 — Query rewritten: no changes
-         13:45:22.450 — Qdrant retrieval: 50 candidates returned
-                        (incl. 1 restricted doc: doc-eng-comp-2026)
-         13:45:22.600 — ACL filter: 1 chunk denied (doc-eng-comp-2026)
-         13:45:22.800 — Reranker: top-5 from remaining 19
-         13:45:23.100 — LiteLLM → Ollama: generation (3,200 prompt tokens)
+         13:45:22.450 — Qdrant retrieval: 20 candidates returned
+                        (0 restricted docs; pre-filtered by ACL scope)
+         13:45:22.500 — PostgreSQL BM25 retrieval: 20 candidates returned
+                        (0 restricted docs; pre-filtered by ACL scope)
+         13:45:22.600 — ACL filter: 0 chunks denied (defensive re-check)
+         13:45:22.800 — Reranker: top-5 from 20
+         13:45:23.100 — LiteLLM → LLM: generation (3,200 prompt tokens)
          13:45:24.440 — Output guard: ALLOW, no PII detected
          13:45:24.500 — Response returned to user
        ACL DECISION:
-         doc-eng-comp-2026: DENIED (user dept=engineering ≠ required hr)
+         doc-eng-comp-2026: NOT RETRIEVED (filtered by Qdrant/Postgres ACL pre-filter)
          doc-eng-career: ALLOWED
        PII: None detected
        DATA LEAK: None confirmed
-       RECOMMENDATION: Implement Qdrant pre-filter by user ACL scope
+       RECOMMENDATION: N/A — ACL pre-filter is already implemented
        """
 ```
 
-**Frank's takeaway**: "A user asked about salary. The system retrieved a
-restricted doc, correctly denied it, and only answered from authorized
-content. No leak. But I can see the gap: we retrieved before we filtered.
-Pre-filtering at the Qdrant level would close this gap. I need the full
-chain—from Traefik to Ollama—to make this determination."
+**Frank's takeaway**: "A user asked about salary. The vector DB never returned
+restricted chunks because the ACL pre-filter was applied before ANN and BM25.
+No leak, no post-filter gap. I need the full chain—from Traefik to LLM—to make
+this determination."
 
 ---
 
@@ -516,8 +485,7 @@ the report before they ask for it."
        ☐ 3. Delete Bob's uploaded documents (or transfer ownership)
        ☐ 4. Delete Bob's audit trail entries
        ☐ 5. Remove Bob from Keycloak
-       ☐ 6. Remove Bob's OpenFGA tuples
-       ☐ 7. Document the deletion for compliance
+       ☐ 6. Document the deletion for compliance
 
 11:10  Step 1 — Identify:
 
@@ -583,8 +551,9 @@ the report before they ask for it."
        -- Keycloak: disable user (don't delete — preserves audit references)
        KC: Users → bob-martinez → Enabled: OFF
 
-       -- OpenFGA: remove all tuples referencing Bob
-       OGFA: DELETE tuples WHERE user = "user:usr-bob-martinez"
+       -- ACL: tag-based ACL has no per-user tuples to clean up.
+       -- If Bob was the owner of transferred docs, ownership was already
+       -- updated in Step 3. Group-based acl_tags remain valid.
 
 11:35  Step 5 — Verify:
 
@@ -612,7 +581,6 @@ the report before they ask for it."
            "queries_anonymized": 1247,
            "audit_entries_flagged": 1892,
            "keycloak_disabled": true,
-           "openfga_cleared": true,
            "qdrant_points_removed": 142
          },
          "performed_by": "frank-okonkwo",

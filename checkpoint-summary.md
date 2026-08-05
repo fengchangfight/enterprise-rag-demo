@@ -90,6 +90,48 @@ rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 **当前 seeded pipelines**：
 - `default-pipeline`、`keyword-pipeline`、`semantic-pipeline` 均使用 `vector_space: "general"` + `embedding.model: "zhipu-embedding-2"`
 
+## Query Pipeline 改造（2026-08-05）
+
+### 1. LLM Generator 抽象
+- 新增 `services/query-api/app/generation/`：`BaseGenerator`、`LiteLLMGenerator`、`ProviderRegistry`
+- `pipeline.py` 不再直接调用 `httpx` 访问 LiteLLM，统一通过 `get_generator()` / `GenerationRequest`
+- 后续新增 LLM provider 只需实现 `BaseGenerator` 并注册，零侵入 pipeline
+
+### 2. 置信度检查 + 低分答案拒绝
+- 新增 `services/query-api/app/orchestration/confidence.py`
+- 结合 retrieval confidence（top chunks 质量）与 answer confidence（output guard grounding score）
+- 默认阈值 0.25，可通过环境变量覆盖；低于阈值返回：
+  `"Based on the available documents, I cannot answer this question with confidence."`
+- metadata 中返回 `retrieval_confidence`、`answer_confidence` 及阈值，便于观测
+
+### 3. Citation 解析
+- `QueryResponse` 新增 `citations` 字段
+- Pipeline 解析 LLM 回答中的 `[Source N]` 标记，映射回对应的 chunk，返回结构化引用：
+  `index`, `chunk_id`, `doc_id`, `title`, `content_snippet`, `relevance_score`
+
+### 4. ACL 从后过滤改为预过滤
+- **之前**：Qdrant / PG 召回后再本地丢弃无权限 chunk，存在“先检索后过滤”的泄露面
+- **现在**：
+  - Qdrant dense ANN 使用 `must: { min_should: [is_empty acl_tags, match any user_groups] }` 预过滤
+  - PostgreSQL BM25 使用 `acl_tags ?| $groups` + untagged fallback 预过滤
+  - 本地 `ACLFilter` 仍保留作为二次校验
+- 索引支持：
+  - PostgreSQL: `CREATE INDEX idx_chunks_acl_tags ON chunks USING GIN(acl_tags);`
+  - Qdrant: `acl_tags` keyword payload index（新 collection 由 `indexer_worker` 自动创建；现有 collection 已补建）
+
+### 5. Commit / Push
+- Commit: `0e570c1`
+- 已 push 到 `origin master`
+
+### 6. 文档更新
+- `checkpoint-summary.md`：新增 Query Pipeline 改造章节
+- `docs/01-architecture.md`、`04-component-details.md`、`17-tenant-model.md`：移除 OpenFGA，改写入 tag-based ACL 预过滤
+- `docs/02-data-model.md`：补充 `idx_chunks_acl_tags` GIN 索引
+- `docs/03-api-design.md`：`QueryResponse` 增加 `citations` 与置信度 metadata
+- `docs/05-deployment.md`、`18-implementation-plan.md`、`09-demo-runbook.md`、`14-content-platforms-webhooks.md`：移除 OpenFGA 容器/端口/seeder
+- `docs/08-audit-security-handbook.md`：安全事件示例改为 ACL 预过滤已生效
+- `docs/16-enterprise-directory.md`、`07-user-stories.md`：ACL 相关描述改为 tag-based
+
 ## 启动与运维备注
 - 关键服务启动命令：`docker compose -f infrastructure/docker-compose.yml up -d`
 - `redpanda-console` 因 docker.io 拉取问题暂未启动，不影响核心链路

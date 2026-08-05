@@ -498,7 +498,6 @@ Qdrant                  192
 Redpanda                256
 MinIO                   192
 Keycloak                256
-OpenFGA                  96
 LiteLLM                 192
 Presidio × 2            448
 Prometheus              192

@@ -28,10 +28,10 @@ Department boundaries (Engineering, HR, Legal) are ACL groups, not tenants. Cros
 ## Per-Tenant Isolation
 
 Each tenant has independent:
-- Qdrant collection (`rag_{tenant_id}`)
+- Qdrant collections (`rag_{tenant_id}_{vector_space}_{model}_{dim}`)
 - PostgreSQL rows filtered by `tenant_id` column
 - Keycloak groups and role assignments
-- OpenFGA authorization model instance
+- Tag-based ACL rules derived from source folders and pipeline config
 - Pipeline, prompt, and model registrations
 - Rate limit and quota configuration
 
@@ -56,7 +56,7 @@ Cross-tenant access is explicitly granted, not implicit. AuditPartners can read 
 
 ## ACL Within a Tenant
 
-All internal segmentation is ACL-driven via OpenFGA:
+All internal segmentation is tag-based:
 
 ```
 AcmeCorp tenant (8,500 users)
@@ -75,10 +75,14 @@ AcmeCorp tenant (8,500 users)
 └── ... (Finance, Sales, Operations, Support, Executive)
 ```
 
-Each document has:
-- `owner_group` — which team owns it
-- `classification` — public / internal / confidential / restricted
-- `viewer_groups` — additional teams with read access
-- `viewer_users` — explicit user allowlist (for restricted docs)
+Each chunk carries `acl_tags` (e.g. `["engineering"]`, `["legal"]`):
+- Untagged chunks are visible to everyone
+- Tagged chunks are visible only when the user's groups intersect the chunk's tags
+- At crawl time, tags are derived from the source folder / group (e.g. Nextcloud group folder)
 
-ACL check per query: `user → group membership → document.access → allowed/denied`.
+ACL pre-filter per query:
+1. Qdrant dense ANN applies `must: { min_should: [is_empty acl_tags, match any user_groups] }`
+2. PostgreSQL BM25 applies `acl_tags ?| $user_groups` + untagged fallback
+3. `query-api` runs a local `ACLFilter` as a defensive secondary check
+
+ACL check per query: `user → group membership → chunk.acl_tags → allowed/denied`.

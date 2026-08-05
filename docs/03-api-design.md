@@ -200,7 +200,7 @@ POST /api/v1/query
     "max_tokens": 1024,
     "filters": {
       "classification": ["public", "internal"],
-      "source_type": ["minio"],
+      "source_type": ["nextcloud"],
       "date_range": {
         "after": "2024-01-01"
       }
@@ -212,9 +212,20 @@ POST /api/v1/query
 // Response 200
 {
   "query_id": "uuid",
-  "answer": "Our data retention policy for customer PII requires...",
+  "answer": "Our data retention policy for customer PII requires... [Source 1]",
   "sources": [
     {
+      "chunk_id": "uuid",
+      "doc_id": "uuid",
+      "title": "Data Retention Policy v3",
+      "content_snippet": "Customer PII must be retained for...",
+      "relevance_score": 0.94,
+      "page_number": 12
+    }
+  ],
+  "citations": [
+    {
+      "index": 1,
       "chunk_id": "uuid",
       "doc_id": "uuid",
       "title": "Data Retention Policy v3",
@@ -227,6 +238,10 @@ POST /api/v1/query
     "model": "deepseek-r1:8b",
     "retrieval_count": 50,
     "reranked_count": 5,
+    "acl_denied_count": 0,
+    "retrieval_confidence": 0.82,
+    "answer_confidence": 0.91,
+    "cache_hit": false,
     "prompt_tokens": 1240,
     "completion_tokens": 156,
     "latency_ms": 2340,

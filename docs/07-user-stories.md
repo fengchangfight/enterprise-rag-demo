@@ -327,7 +327,7 @@ potential data leak. Every response might contain PII. I audit: who accessed
 what, when, from where? Were injections blocked? Was PII redacted? Can I
 prove compliance to auditors?"
 
-Components Frank touches: audit_log (PostgreSQL), InputGuard/OutputGuard logs, Presidio, OpenFGA audit trail, query_log.
+Components Frank touches: audit_log (PostgreSQL), InputGuard/OutputGuard logs, Presidio, ACL filter logs, query_log.
 
 ---
 
@@ -470,7 +470,7 @@ Components Grace touches: Eval runner (RAGAS), Pipeline Registry (PUT/POST), Man
                │  │                 │
                │  Qdrant + PG       │
                │  Ollama + LiteLLM  │
-               │  Keycloak + OpenFGA│
+               │  Keycloak (SSO)    │
                │  Presidio          │
                │  Prometheus+Jaeger │
                └─────────┬─────────┘
@@ -507,7 +507,6 @@ Components Grace touches: Eval runner (RAGAS), Pipeline Registry (PUT/POST), Man
 | MinIO | | 🔧 | | | 👁 | | |
 | LiteLLM | 🔧 | | | | 👁 | | 🔧 |
 | Ollama | | | | | 🔧 | | |
-| OpenFGA | | | 🔧 | | | 🔧 | |
 | Presidio | | | | | | 🔧 | |
 | Prometheus | | | | | 🔧 | | |
 | Grafana | 🔧 | 👁 | | | 🔧 | 🔧 | 🔧 |

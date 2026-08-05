@@ -125,20 +125,22 @@ env vars (`CHUNK_SIZE_CHARS`, `CHUNK_OVERLAP_CHARS`,
 ### Access control (ACL)
 
 OpenFGA has been removed (overkill for this POC). ACL is now simple
-tag-based filtering:
+tag-based filtering, applied as a **pre-filter** at retrieval time:
 
 - **Crawl time**: each Nextcloud group folder maps to an `acl_tags` label
   (e.g. `engineering`, `legal`) stored on every chunk in PostgreSQL
   (`chunks.acl_tags`) and in the Qdrant payload.
-- **Query time**: query-api filters retrieved chunks locally — a tagged
-  chunk is visible only if the user's groups (POC: `X-User-Groups` header
-  or `user_groups` in the query body; production should use Keycloak JWT
-  claims) intersect its tags. Untagged chunks are visible to everyone.
-  No groups + `ACL_ENABLED=true` (default) → fail-closed: only untagged
+- **Query time**: both Qdrant dense ANN and PostgreSQL BM25 apply the ACL
+  filter before returning candidates:
+  - untagged chunks are visible to everyone;
+  - tagged chunks are visible only when the user's groups intersect the
+    chunk's tags (OR logic).
+- User groups in the POC come from the `X-User-Groups` header or
+  `user_groups` in the query body; production should source them from
+  Keycloak JWT claims.
+- No groups + `ACL_ENABLED=true` (default) → fail-closed: only untagged
   chunks pass. Set `ACL_ENABLED=false` to disable filtering entirely.
-
-The OpenFGA references in the `docs/` design documents describe the
-historical design and no longer reflect the implementation.
+- A local `ACLFilter` in `query-api` remains as a defensive secondary check.
 
 ## Tech Stack
 

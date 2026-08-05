@@ -26,15 +26,14 @@ docker compose -f infrastructure/docker-compose.yml up -d
 # 4. Wait for healthy (~2-3 min first time)
 docker compose -f infrastructure/docker-compose.yml ps
 
-# 5. Seed enterprise directory (10,000 users + ACL tuples)
+# 5. Seed enterprise directory (10,000 users)
 docker compose -f infrastructure/docker-compose.yml --profile setup run --rm user-generator
-docker compose -f infrastructure/docker-compose.yml --profile setup run --rm acl-seeder
 
 # 6. Health check
 curl http://localhost:8200/health
 ```
 
-## Service List (21 containers)
+## Service List (20 containers)
 
 | Service | Image | Port | Purpose |
 |---------|-------|------|---------|
@@ -45,7 +44,6 @@ curl http://localhost:8200/health
 | qdrant | qdrant/qdrant | 6333/6334 | Vector database |
 | keycloak | quay.io/keycloak/keycloak | 8081 | SSO / IAM |
 | redis | redis:7-alpine | 6379 | Caching |
-| openfga | openfga/openfga | 8082/3002 | ACL engine |
 | litellm | ghcr.io/berriai/litellm | 4000 | LLM gateway (→ DeepSeek API) |
 | outline | outlinewiki/outline | 3003 | Wiki platform (Confluence stand-in) |
 | gitea | gitea/gitea | 3004 | Git platform (GitHub stand-in) |
@@ -61,7 +59,7 @@ curl http://localhost:8200/health
 | embedding-service | custom (Python) | 8400 | Text → vectors |
 | normalizer/chunker/embedding/indexer workers | custom (Python) ×4 | — | Async pipeline workers |
 
-Plus 2 setup-only containers: `user-generator`, `acl-seeder` (profile: setup).
+Plus 1 setup-only container: `user-generator` (profile: setup).
 
 ## LLM Configuration
 
@@ -94,7 +92,7 @@ All data mounted to `./data/` on host. Survives `docker compose down -v`:
 
 ```
 ./data/
-├── postgres/     → All databases (users, docs, registry, audit, Keycloak, OpenFGA)
+├── postgres/     → All databases (users, docs, registry, audit, Keycloak)
 ├── redpanda/     → Kafka messages
 ├── minio/        → Static files + document backups
 ├── qdrant/       → Vector embeddings
@@ -112,7 +110,6 @@ All data mounted to `./data/` on host. Survives `docker compose down -v`:
 | MinIO Console | http://localhost:9001 | minioadmin / changeme_minio_2024 |
 | Keycloak Admin | http://localhost:8081 | admin / changeme_keycloak_2024 |
 | Keycloak Account | http://localhost:8081/realms/acmecorp/account | alice.chen / changeme123 |
-| OpenFGA Playground | http://localhost:3002/playground | — |
 | Grafana | http://localhost:3000 | admin / changeme_grafana_2024 |
 | Jaeger | http://localhost:16686 | — |
 | Outline Wiki | http://localhost:3003 | admin@acmecorp.com / changeme123 |

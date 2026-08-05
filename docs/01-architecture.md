@@ -84,7 +84,7 @@ easy migration to production (Kubernetes, cloud-native).
 └──────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────┐
 │ L9: GOVERNANCE                                                    │
-│   Keycloak (SSO) · OpenFGA (ACL) · Presidio (PII, dual-layer)    │
+│   Keycloak (SSO) · Tag-based ACL · Presidio (PII, dual-layer)    │
 └──────────────────────────────────────────────────────────────────┘
 ┌──────────────────────────────────────────────────────────────────┐
 │ L10: OBSERVABILITY                                                │
@@ -156,8 +156,8 @@ Step 2: INPUT GUARD
   → Block/rewrite/allow decision
 
 Step 3: ACL PRE-CHECK
-  Query API calls OpenFGA: "can user:X query tenant:Y?"
-  → Reject if unauthorized (403)
+  Extract user groups from JWT claims / request context
+  → Reject if tenant access not allowed (403)
 
 Step 4: REWRITE
   Query rewriter expands the query:
@@ -172,9 +172,11 @@ Step 5: HYBRID RETRIEVE (BM25 + Dense, with circuit breaker)
   → Fusion: auto_weight | weighted_score | reciprocal_rank_fusion
   → Circuit breaker protects Qdrant (3 failures → OPEN → HALF_OPEN probe)
 
-Step 6: ACL FILTER (per chunk)
-  For each chunk: batch OpenFGA check(user, chunk.acl_tags)
-  → Remove unauthorized chunks (20 concurrent checks, 60s cache)
+Step 6: ACL PRE-FILTER (retrieval layer)
+  Both Qdrant dense ANN and PostgreSQL BM25 push the ACL filter down:
+  - untagged chunks are visible to everyone
+  - tagged chunks require intersection between user groups and chunk.acl_tags
+  → Local ACLFilter remains as a defensive secondary check
   → If all denied → return explicit access-denied message
 
 Step 7: DEGRADATION CHECK
@@ -257,11 +259,12 @@ PostgreSQL: tenant_id on every table + Row-Level Security (RLS in prod)
 - Rust binary = fast cold start, fits POC footprint
 - Milvus is better at billion-scale; POC is thousand-scale
 
-### Why OpenFGA over Casbin
-- Relationship-based (Google Zanzibar model), not RBAC tables
-- Native multi-tenancy via `store_id`
-- Declarative authorization model in JSON, not code
-- CNCF sandbox, growing ecosystem
+### ACL: Tag-Based Pre-filter
+- Removed OpenFGA for the POC to reduce operational complexity
+- Each chunk carries `acl_tags` (e.g. `["engineering"]`) in PostgreSQL and Qdrant payload
+- Query-time ACL is pushed down to Qdrant (`min_should` payload filter) and PostgreSQL (`acl_tags ?| $groups`)
+- Untagged chunks are public; tagged chunks require group intersection
+- A local `ACLFilter` in query-api provides a secondary defense-in-depth check
 
 ### Why Keycloak over Authelia/Authentik
 - Full OIDC/OAuth2/SAML provider
@@ -294,7 +297,6 @@ PostgreSQL: tenant_id on every table + Row-Level Security (RLS in prod)
 │ (Py)  │ │:8400   │ │qdrant:6333    │
 └───┬───┘ └────────┘ │minio:9000     │
     │                 │keycloak:8081  │
-    │                 │openfga:8082   │
     │                 │litellm:4000   │
     │                 │ollama:11434   │
     │                 │presidio:8500  │
@@ -329,7 +331,7 @@ PostgreSQL: tenant_id on every table + Row-Level Security (RLS in prod)
 │  ┌──────────────── Internal ────────────────────────┐      │
 │  │  API services ◄── JWT validation ──► Keycloak    │      │
 │  │       │                                          │      │
-│  │       ├──► OpenFGA (authorization decisions)     │      │
+│  │       ├──► Tag-based ACL (chunks.acl_tags)       │      │
 │  │       ├──► Redpanda (SASL/PLAIN in prod)         │      │
 │  │       ├──► PostgreSQL (password auth)            │      │
 │  │       └──► Presidio (PII scanning)               │      │

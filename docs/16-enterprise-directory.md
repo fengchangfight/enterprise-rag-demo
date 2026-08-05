@@ -1,5 +1,11 @@
 # 16 — Enterprise Directory, Users & ACL Design
 
+> **Update (2026-08-05)**: OpenFGA has been removed from the implementation
+> as overkill for the POC. ACL is now **tag-based**: each chunk carries
+> `acl_tags`, and query-time enforcement is pushed down to Qdrant/PostgreSQL
+> as a pre-filter. The OpenFGA DSL below documents the original design intent
+> only.
+
 Tenant model: 3 tenants (see `17-tenant-model.md`). Within AcmeCorp,
 all segmentation is ACL-driven (8 org groups, 40+ teams).
 
@@ -108,7 +114,80 @@ Not every division needs a separate tenant. Tenants map to document ownership bo
 
 Total: 6 tenants, ~8,500 users mapped.
 
-### ACL Model (OpenFGA)
+### Current ACL Model (Tag-Based)
+
+Each chunk carries `acl_tags` (JSONB array). At crawl time, tags are derived
+from the source container (e.g. Nextcloud group folder):
+
+```json
+{
+  "acl_tags": ["engineering"]
+}
+```
+
+Rules:
+- Untagged chunks are visible to everyone.
+- Tagged chunks are visible only when the user's groups intersect the chunk's tags.
+- `classification` (public / internal / confidential / restricted) controls PII
+  redaction at ingest and query, not the ACL allow/deny decision.
+
+### Query-Time Enforcement
+
+ACL is a **pre-filter** at the retrieval layer:
+
+1. **Qdrant dense ANN** applies:
+   ```json
+   {
+     "filter": {
+       "must": [
+         {
+           "min_should": {
+             "min_count": 1,
+             "conditions": [
+               { "is_empty": { "key": "acl_tags" } },
+               { "key": "acl_tags", "match": { "any": ["engineering"] } }
+             ]
+           }
+         }
+       ]
+     }
+   }
+   ```
+2. **PostgreSQL BM25** applies:
+   ```sql
+   AND (c.acl_tags IS NULL
+        OR c.acl_tags = '[]'::jsonb
+        OR c.acl_tags ?| $user_groups)
+   ```
+3. **`query-api`** runs `ACLFilter.filter_chunks()` as a defensive secondary check.
+
+### Example
+
+```
+Dave Thompson (groups=["hr"])
+  queries: "What's the engineering promotion criteria?"
+
+  1. ACL pre-filter limits retrieval to chunks tagged ["hr"] or untagged.
+     → No engineering-tagged chunks are retrieved.
+     → System returns normal RAG answer from public/untagged docs or
+        "I cannot answer this question with confidence."
+
+Dave Thompson (groups=["hr"])
+  queries: "Show me the Q2 compensation review guidelines"
+
+  1. Retrieval returns hr-tagged chunks, including:
+     - "Compensation Review Guidelines" (acl_tags=["hr"])
+     - "VP Compensation Plan" (acl_tags=["hr", "executive"])
+
+  2. Dave is in "hr", so both intersect his groups → ALLOWED.
+
+  3. Final: authorized chunks go to reranker and LLM.
+```
+
+### Original ACL Model (OpenFGA)
+
+The following DSL documents the initial design intent. It is **not**
+implemented in the current POC.
 
 ```dsl
 model
@@ -157,35 +236,6 @@ type classification
     define restricted: [user, document]
 ```
 
-### How ACL Works Per Query
-
-```
-Dave Thompson (dept=Compensation, tenant=HR, role=editor)
-  queries: "What's the engineering promotion criteria?"
-
-  1. OpenFGA check: can Dave query tenant-eng?
-     → Dave is NOT a member of tenant-eng → FALSE
-     → System returns: "You do not have access to Engineering documents."
-
-Dave Thompson (dept=Compensation, tenant=HR, role=editor)
-  queries: "Show me the Q2 compensation review guidelines"
-
-  1. OpenFGA check: can Dave query tenant-hr?
-     → Dave is a member of tenant-hr AND role=editor → TRUE
-
-  2. Retrieval returns 20 chunks, including:
-     - "Compensation Review Guidelines" (dept=Compensation, classification=internal)
-     - "Engineering Salary Bands" (dept=Compensation, classification=confidential)
-     - "VP Compensation Plan" (dept=Executive, classification=restricted)
-
-  3. ACL filter per chunk:
-     - "Compensation Review" → Dave's dept matches owner_dept → ALLOWED
-     - "Engineering Salary Bands" → confidential, Dave is dept member → ALLOWED
-     - "VP Compensation Plan" → restricted, Dave is NOT in the allowed user list → DENIED
-
-  4. Final: 19 chunks passed, 1 denied. LLM sees only authorized content.
-```
-
 ---
 
 ## User Generation
@@ -198,7 +248,7 @@ caching overhead). Instead:
 | Layer | Count | Where | Real or representative? |
 |-------|-------|-------|------------------------|
 | **Keycloak users** | 30 | Keycloak realm | Representative (1–2 per dept×role combo) |
-| **OpenFGA tuples** | 10,000 | OpenFGA | ALL users — full ACL graph |
+| **ACL tags** | Derived from source folders | PostgreSQL + Qdrant payload | One set per chunk |
 | **users table** | 10,000 | PostgreSQL | ALL users — full directory |
 | **Login in demo** | 30 | Keycloak OIDC | Representative users can log in |
 
@@ -291,7 +341,7 @@ VALUES
 --   - Role (admin: 5%, editor: 15%, viewer: 80%)
 --   - Manager reference (reporting chain)
 --   - Group memberships in Keycloak format
---   - OpenFGA tuple entries
+--   - ACL group tags derived from department
 ```
 
 ### Why Not 10,000 Keycloak Users
@@ -302,9 +352,9 @@ Keycloak with 10,000 users in Docker:
 - Each user has password credential → 10,000 bcrypt hashes
 - Not useful for demo — nobody will log in as user #8,432
 
-Instead: 30 Keycloak users for login + 10,000 PostgreSQL users for ACL graph.
-The ACL enforcement code checks against the OpenFGA graph (which has 10,000 tuples),
-not against Keycloak directly. The system IS a 10,000-person system for all
+Instead: 30 Keycloak users for login + 10,000 PostgreSQL users for directory.
+ACL enforcement is tag-based: a chunk's `acl_tags` are checked against the
+user's groups at query time. The system IS a 10,000-person system for all
 practical purposes except "can user #8,432 type their password."
 
 ---
@@ -438,7 +488,8 @@ Browser (Chat UI)                    Keycloak                      RAG API
      │     sub, email, groups, roles,   │                             │
      │     tenant_id, department        │                             │
      │                                  │                             │
-     │  10. Check ACL (OpenFGA)         │                             │
+     │  10. Apply tag-based ACL         │                             │
+     │      pre-filter + local check    │                             │
      │                                  │                             │
      │  11. Execute query               │                             │
      │                                  │                             │
@@ -562,12 +613,12 @@ Query: "Company holiday schedule"
 
 ## Discussion Questions
 
-1. **10,000 real Keycloak users vs 30 representative + 10,000 in PG/OpenFGA?** The latter is pragmatic for POC. The ACL graph is what matters for correctness. The login experience is representative.
+1. **10,000 real Keycloak users vs 30 representative + 10,000 in PG?** The latter is pragmatic for POC. ACL is tag-based on chunks, and the login experience is representative.
 
 2. **Password policy**: For 30 Keycloak demo users, use simple passwords (changeme123). Production: enforce password policy + MFA. This is a Keycloak realm config change, not a code change.
 
 3. **IdP Federation**: For the demo, Keycloak IS the IdP. For production, Keycloak becomes a broker → Okta/Azure AD. Configured via Keycloak Identity Provider settings. Zero code change — Traefik validates the same JWT format.
 
-4. **Department hierarchy depth**: 4 levels (Division→Department→Team→User). Is that enough for realistic ACL scenarios, or do we need cross-functional groups (e.g., "All Directors across all divisions")? OpenFGA supports this but adds complexity.
+4. **Department hierarchy depth**: 4 levels (Division→Department→Team→User). Is that enough for realistic ACL scenarios, or do we need cross-functional groups (e.g. "All Directors across all divisions")? Tag-based ACL can represent cross-functional groups by adding multiple tags to a chunk.
 
-5. **User offboarding simulation**: Should we include a demo scenario where an employee "leaves" and their access is revoked? Keycloak disable + OpenFGA tuple removal. Good for the security demo narrative.
+5. **User offboarding simulation**: Should we include a demo scenario where an employee "leaves" and their access is revoked? Keycloak disable is sufficient; tag-based ACL has no per-user tuples to clean up.

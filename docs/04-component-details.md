@@ -108,17 +108,20 @@ RateLimit → CORS → JWT Validation → Forward to service
 **Ports**: 6333 (gRPC), 6334 (HTTP REST)
 
 ### Collection Design:
-- Per-tenant collections: `rag_{tenant_id}`
-- Vector dim: 384 (all-MiniLM-L6-v2)
+Collection 按 **`(tenant_id, vector_space, embedding_model, vector_dimension)`** 划分：
+```
+rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
+# 例：rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024
+```
+- 同一 vector space + 同一 embedding model 的多个数据源（nextcloud / wiki / gitea）共享一个 collection，天然跨源检索
+- 不同 embedding model / 不同维度必须物理隔离，为未来 email、Teams 等专用模型及模型升级双写留有余地
 - Distance: Cosine
 
-### Payload Indexes:
+### Payload Indexes（新 collection 由 indexer-worker 自动创建）：
 ```
 classification: keyword
 acl_tags: keyword (array)
 source_type: keyword
-section_title: text
-created_at: datetime
 ```
 
 ### Quantization (optional for POC):
@@ -131,7 +134,8 @@ optimizers:
 
 ### Search Strategy:
 - Exact ANN (no quantization for POC, preserves accuracy)
-- Pre-filter by `classification` and ACL tags before ANN
+- Pre-filter by `classification` and ACL tags **before** ANN
+  - ACL filter: `must: { min_should: [is_empty acl_tags, match any user_groups] }`
 - Payload includes `content` field for displaying snippets without PG lookup
 
 ---
@@ -199,49 +203,54 @@ ragpipeline realm
 
 ---
 
-## 7. OpenFGA (ACL)
+## 7. ACL (Tag-Based)
 
-**Image**: `openfga/openfga:v1.5.4`
-**Ports**: 8082 (HTTP API), 3002 (Playground)
+OpenFGA 已在 POC 阶段移除（判定为过度复杂）。当前采用**基于标签的轻量级 ACL**：
 
-### Authorization Model:
-```dsl
-model
-  schema 1.1
+### 模型
+- 每个 chunk 在 crawl 时被标记 `acl_tags`（JSONB 数组），例如 `["engineering"]`、`["legal"]`
+- 无 `acl_tags` 的 chunk 视为公开，所有用户可见
+- 用户所属 groups 来自请求中的 `X-User-Groups` 头或 `QueryRequest.user_groups`（生产环境应从 Keycloak JWT claims 获取）
 
-type user
+### 权限规则
+- chunk 无 `acl_tags` → 所有人可见
+- chunk 有 `acl_tags` → 当且仅当用户 groups 与 chunk tags 存在交集时可见（OR 逻辑）
+- 用户无 groups 时仅能看到无标签 chunk（fail-closed）
 
-type tenant
-  relations
-    define admin: [user]
-    define editor: [user]
-    define viewer: [user]
-    define can_query: editor or viewer or admin
-    define can_ingest: editor or admin
-    define can_manage: admin
+### 预过滤实现
+ACL 直接在检索层过滤，而不是召回后再丢弃：
 
-type document
-  relations
-    define tenant: [tenant]
-    define owner: [user]
-    define viewer_dept: [user with dept_membership]
-    define can_read: owner or viewer_dept or can_query from tenant
-    define can_edit: owner or can_manage from tenant
-```
+- **Qdrant dense ANN**：
+  ```json
+  {
+    "filter": {
+      "must": [
+        {
+          "min_should": {
+            "min_count": 1,
+            "conditions": [
+              { "is_empty": { "key": "acl_tags" } },
+              { "key": "acl_tags", "match": { "any": ["engineering"] } }
+            ]
+          }
+        }
+      ]
+    }
+  }
+  ```
+- **PostgreSQL BM25**：
+  ```sql
+  AND (
+      c.acl_tags IS NULL
+      OR c.acl_tags = '[]'::jsonb
+      OR c.acl_tags ?| $user_groups
+  )
+  ```
+- **二次校验**：`query-api` 中的 `ACLFilter.filter_chunks()` 仍作为本地防御性校验保留。
 
-### Access Checks (called by Query API):
-```
-// Before query: can user view this tenant?
-check(user=alice, relation=can_query, object=tenant:engineering)
-
-// Per chunk: can user read this document?
-check(user=alice, relation=can_read, object=document:doc-uuid)
-```
-
-### Performance:
-- Single OpenFGA instance supports ~3K authz checks/sec
-- Query API batches ACL checks per query (N chunks = N checks)
-- Cache positive decisions for 60s in query-api LRU cache
+### 索引
+- PostgreSQL: `CREATE INDEX idx_chunks_acl_tags ON chunks USING GIN(acl_tags);`
+- Qdrant: `acl_tags` keyword payload index（新 collection 由 indexer-worker 自动创建）
 
 ---
 
@@ -495,7 +504,7 @@ class RAGPipeline:
 - **HybridRetriever**: Parallel Qdrant ANN + pgvector FTS, RRF fusion
 - **Reranker**: Cross-encoder scoring, returns top-k
 - **Generator**: LiteLLM client with streaming support, fallback chain
-- **ACLFilter**: OpenFGA batch check per chunk
+- **ACLFilter**: Tag-based ACL pre-filter (Qdrant + PostgreSQL) with local secondary check
 - **PresidioRedactor**: Analyzer + Anonymizer for PII masking
 
 ---
