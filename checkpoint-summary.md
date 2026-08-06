@@ -1,5 +1,51 @@
 # Checkpoint Summary — 2026-08-06
 
+## Outline Wiki Connector 与多数据源查询
+
+### 1. 实现 Outline Wiki data connector
+- 新增 `services/ingestion-api/internal/connectors/outline_connector.go`：
+  - 实现通用 `Connector` 接口（`Connect`/`ListDiscover`/`Fetch`/`FetchByRef`/`FetchAll`/`Close`）。
+  - 配置项：`api_base_url`（内部 API，默认 `http://outline:3003`）、`public_url`（浏览器链接，默认 `http://localhost:6030`）、`api_token`、`collections` 映射。
+  - `collections` 将 Outline collection 名映射到 ACL tag（如 `Engineering` → `engineering`）；未配置时以 collection 名小写作为 tag。
+  - 分页调用 `collections.list` + `documents.list`；`documents.info` 返回 `{data: {...}}` 结构，已正确解包。
+- 在 `services/ingestion-api/internal/connectors/interface.go` 注册 `outline` source type。
+- `handlers.go` 已把 `api_token`/`token` 列为敏感字段，返回时脱敏为 `***`。
+
+### 2. 修复 ingestion-api 注册 source 的 SQL 字段不匹配
+- `services/ingestion-api/internal/store/store.go`：`CreateDataSource` 先 `INSERT` 取回 `id`，再调用 `GetDataSource` 返回完整行（含通过 JOIN 解析的 `pipeline_name`）。
+- 修复前报错：`number of field descriptions must equal number of destinations, got 12 and 13`。
+
+### 3. 保留 connector 元数据到 MinIO/消息
+- `services/ingestion-api/internal/jobs/runner.go`：`processDocument` 现在把 connector 提供的原始 `ref.Metadata`（含 `url`、`collection_id` 等）合并到发送给下游的 envelope metadata 中，避免 citation 需要的 URL 在 pipeline 中丢失。
+
+### 4. Outline 数据接入与索引
+- 已注册 source：`source_id=a103d0c9-bb6e-4eee-abbf-ad5374d282cb`，`source_type=outline`，绑定 `default-pipeline`。
+- 全量 crawl 完成：230/230 文档，0 失败。
+- PostgreSQL：`outline` 230 篇文档，1,364 个 chunks；与 nextcloud 1,004 篇/50,337 chunks 共存于同一 tenant。
+- Qdrant：`rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024` 共 51,701 points，状态 green。
+
+### 5. Query / Chat 支持 Outline citation 链接
+- `services/query-api/app/api/chat_routes.py`：`_enrich_citations` 额外从 `documents.metadata->>'url'` 读取 URL 并回写到 citation。
+- `services/chat-ui/index.html`：`citationLink()` 新增 `outline` 分支，优先使用 metadata 里的 `url`，回退到 `http://localhost:6030/doc/{source_ref}`。
+- 实测 Copilot chat 中 Outline 文档 citation 标题可点击，直达对应 Outline 页面。
+
+### 6. 多数据源 + ACL 隔离验证
+| 用户 | Keycloak groups | 查询 | 结果 | 说明 |
+|------|-----------------|------|------|------|
+| alice.chen | engineering, admin | `What is Kubernetes Resource Quotas?` | ✅ 回答，引用 Outline `Resource Quotas` | engineering collection |
+| alice.chen | engineering, admin | `What is Kubernetes Pod Security Admission?` | ✅ 回答，引用 Outline `Kubernetes Pod Security Admission` | engineering collection |
+| diana.chen | legal | `What is GDPR Article 99 about?` | ✅ 回答，引用 Outline `GDPR Article 99` | legal collection |
+| alice.chen | engineering, admin | `What is GDPR Article 99 about?` | ❌ 无法回答 | Alice 不在 legal group，ACL fail-closed 正确 |
+
+- 所有文档进入同一 `general` vector space / `zhipu-embedding-2` collection，实现“同 model 多数据源共享 ANN graph”的设计；ACL 在 retrieval 后本地过滤。
+
+### 7. 仍存在的已知限制
+- Alice 在 Outline Wiki 前端因历史原因仍可能看到 Legal collection（Outline 自身 ACL 与 RAG ACL 是两层），但 RAG query 已按 Keycloak groups 正确隔离。
+- 某些查询（如跨 nextcloud + outline 的同类主题）reranker 可能只把其中一个 source 的 chunk 排进 top5，导致 citation 只显示一个 source。这是当前 reranker 能力限制，非 routing/ACL 问题。
+- `POST /api/v1/query` 端点尚未像 chat 一样对 citation 做 `source_type`/`source_ref`/`url`  enrichment；Copilot chat 已完整支持。
+
+---
+
 ## Outline Wiki 多数据源准备（集中管理权限）
 
 ### 1. 服务状态

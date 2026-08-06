@@ -21,8 +21,11 @@ API:
 
 import base64
 import json
+import logging
 import os
 import uuid
+
+logger = logging.getLogger(__name__)
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Request
@@ -109,6 +112,9 @@ async def correlation_middleware(request: Request, call_next):
             token_groups = _expand_groups(claims.get("groups"))
             token_tenant = claims.get("tenant_id")
             token_user = claims.get("preferred_username")
+            logger.debug("decoded jwt user=%s tenant=%s groups=%s", token_user, token_tenant, token_groups)
+        else:
+            logger.warning("failed to decode jwt payload")
 
     header_groups = [
         g.strip().lower()

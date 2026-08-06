@@ -248,7 +248,7 @@ func (r *Runner) processDocument(ctx context.Context, job *models.IngestionJob, 
 			"language":     "en",
 			"content_ref":  contentRef,
 			"size_bytes":   sizeBytes,
-			"metadata": map[string]any{
+			"metadata": mergeMaps(ref.Metadata, map[string]any{
 				"acl_tags":       []string{aclTag},
 				"classification": "internal",
 				"title":          ref.Name,
@@ -257,7 +257,7 @@ func (r *Runner) processDocument(ctx context.Context, job *models.IngestionJob, 
 				"content_type":   ref.ContentType,
 				"size_bytes":     sizeBytes,
 				"modified_at":    lastModified,
-			},
+			}),
 			"acl": map[string]any{
 				"groups": []string{aclTag},
 				"users":  []string{},
@@ -369,5 +369,19 @@ func SourceConfigSnapshot(sourceID, name string, pipelineID *uuid.UUID, config j
 		m["pipeline_id"] = pipelineID.String()
 	}
 	out, _ := json.Marshal(m)
+	return out
+}
+
+// mergeMaps returns a new map containing all keys from base, overwritten by
+// those from override. It allows connector-specific metadata (e.g. url, href,
+// collection) to flow through while keeping standard fields consistent.
+func mergeMaps(base, override map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(override))
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range override {
+		out[k] = v
+	}
 	return out
 }

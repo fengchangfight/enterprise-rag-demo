@@ -43,7 +43,7 @@ func NewHandler(st *store.Store, producer *kafka.Producer, runner *jobs.Runner, 
 const maskedValue = "***"
 
 // sensitiveConfigKeys are config fields masked in API responses.
-var sensitiveConfigKeys = []string{"password", "secret_key"}
+var sensitiveConfigKeys = []string{"password", "secret_key", "api_token", "token"}
 
 // maskConfig returns a copy of config with sensitive values replaced by "***".
 // It only affects API responses; the stored config is never touched.

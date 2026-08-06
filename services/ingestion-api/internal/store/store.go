@@ -72,17 +72,16 @@ func (s *Store) CreateDataSource(ctx context.Context, tenantID uuid.UUID, source
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
 	}
-	row := s.pool.QueryRow(ctx, `
+	var id uuid.UUID
+	err := s.pool.QueryRow(ctx, `
 		INSERT INTO data_sources (tenant_id, source_type, name, config, pipeline_id, schedule)
 		VALUES ($1, $2, $3, $4, $5, NULLIF($6, ''))
-		RETURNING id, tenant_id, source_type, name, config, pipeline_id, COALESCE(schedule, ''), status,
-		          last_run_at, COALESCE(last_run_status, ''), created_at, updated_at`,
-		tenantID, sourceType, name, config, pipelineID, schedule)
-	ds, err := scanDataSource(row)
+		RETURNING id`,
+		tenantID, sourceType, name, config, pipelineID, schedule).Scan(&id)
 	if err != nil {
 		return nil, fmt.Errorf("creating data source: %w", err)
 	}
-	return ds, nil
+	return s.GetDataSource(ctx, id)
 }
 
 // ListDataSources returns all data sources for a tenant.

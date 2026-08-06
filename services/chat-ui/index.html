@@ -294,6 +294,11 @@ function citationLink(c) {
       return 'http://localhost:6032/apps/files/?dir=' + encodeURIComponent(dir2) + '&scrollto=' + encodeURIComponent(file);
     }
   }
+  if (c.source_type === 'outline') {
+    // Outline URLs were stored in metadata.url during crawl; fall back to doc id link.
+    if (c.url) return c.url;
+    return 'http://localhost:6030/doc/' + encodeURIComponent(c.source_ref);
+  }
   return null;
 }
 

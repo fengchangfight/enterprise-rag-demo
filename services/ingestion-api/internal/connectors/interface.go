@@ -49,6 +49,7 @@ func NewFactory() *Factory {
 	f.Register("minio", func() Connector { return NewS3Connector() })
 	f.Register("postgres", func() Connector { return NewPostgresConnector() })
 	f.Register("nextcloud", func() Connector { return NewNextcloudConnector() })
+	f.Register("outline", func() Connector { return NewOutlineConnector() })
 	return f
 }
 
