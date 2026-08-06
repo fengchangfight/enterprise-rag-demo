@@ -176,21 +176,18 @@ func (s *Store) UpdateDataSource(ctx context.Context, id uuid.UUID, name string,
 	if len(config) == 0 {
 		config = json.RawMessage(`{}`)
 	}
-	row := s.pool.QueryRow(ctx, `
+	tag, err := s.pool.Exec(ctx, `
 		UPDATE data_sources
 		SET name = $2, config = $3, pipeline_id = $4, updated_at = now()
-		WHERE id = $1
-		RETURNING id, tenant_id, source_type, name, config, pipeline_id, COALESCE(schedule, ''), status,
-		          last_run_at, COALESCE(last_run_status, ''), created_at, updated_at`,
+		WHERE id = $1`,
 		id, name, config, pipelineID)
-	ds, err := scanDataSource(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ErrNotFound
-	}
 	if err != nil {
 		return nil, fmt.Errorf("updating data source: %w", err)
 	}
-	return ds, nil
+	if tag.RowsAffected() == 0 {
+		return nil, ErrNotFound
+	}
+	return s.GetDataSource(ctx, id)
 }
 
 // DeleteDataSource removes a data source, refusing while a queued/running job references it.

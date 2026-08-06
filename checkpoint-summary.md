@@ -1,5 +1,26 @@
 # Checkpoint Summary — 2026-08-06
 
+## 修复 Outline source 编辑保存 500 错误
+
+问题：在 admin portal 编辑 Outline Wiki source 后点 **Save changes**，收到：
+```
+PUT /sources/a103d0c9-bb6e-4eee-abbf-ad5374d282cb → 500:
+{"error":"updating data source: number of field descriptions must equal number of destinations, got 12 and 13"}
+```
+
+根因：`services/ingestion-api/internal/store/store.go:175` 的 `UpdateDataSource` 在 `RETURNING` 里只返回 12 列，但 `scanDataSource` 期望 13 列——`GetDataSource`/`ListDataSources` 都额外 JOIN 了 `pipeline_name`。
+
+修复：
+- `UpdateDataSource` 改为先执行 `UPDATE ... WHERE id = $1`，检查 `RowsAffected()`；
+- 更新成功后调用 `s.GetDataSource(ctx, id)` 返回完整行（自动复用 JOIN 逻辑，避免列数不匹配）。
+- 与之前 `CreateDataSource` 的修复方式保持一致。
+
+文件变更：`services/ingestion-api/internal/store/store.go`
+
+`rag-ingestion-api` 已 rebuild 并重启。
+
+---
+
 ## 数据清理：为重新 crawl 两个数据源做准备
 
 已按用户要求清空历史 ingestion 结果，保留 data source 配置：
