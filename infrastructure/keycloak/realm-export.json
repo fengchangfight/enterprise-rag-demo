@@ -425,6 +425,9 @@
       "secret": "outline-oidc-secret-change-in-prod",
       "redirectUris": ["http://localhost:6030/auth/oidc.callback"],
       "webOrigins": ["http://localhost:6030"],
+      "attributes": {
+        "post.logout.redirect.uris": "http://localhost:6030"
+      },
       "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
       "optionalClientScopes": ["address", "phone", "offline_access"]
     },
