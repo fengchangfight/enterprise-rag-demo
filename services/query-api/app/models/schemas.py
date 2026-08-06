@@ -39,6 +39,8 @@ class SourceDocument(BaseModel):
     content_snippet: str
     relevance_score: float
     page_number: int | None = None
+    source_type: str | None = None
+    source_ref: str | None = None
 
 
 class Citation(BaseModel):
@@ -51,6 +53,8 @@ class Citation(BaseModel):
     content_snippet: str
     relevance_score: float
     page_number: int | None = None
+    source_type: str | None = None
+    source_ref: str | None = None
 
 
 class QueryResponse(BaseModel):

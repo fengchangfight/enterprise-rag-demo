@@ -275,6 +275,19 @@ function emptyStateHTML() {
     '<p>Ask me anything — research, analysis, writing, or just brainstorming.</p></div>';
 }
 
+function citationLink(c) {
+  if (!c.source_type || !c.source_ref) return null;
+  if (c.source_type === 'nextcloud') {
+    var idx = c.source_ref.lastIndexOf('/');
+    if (idx > 0) {
+      var dir = '/' + c.source_ref.substring(0, idx);
+      var file = c.source_ref.substring(idx + 1);
+      return 'http://localhost:6032/apps/files/?dir=' + encodeURIComponent(dir) + '&scrollto=' + encodeURIComponent(file);
+    }
+  }
+  return null;
+}
+
 function renderMessages(msgs) {
   var el = document.getElementById('messages');
   if (!msgs.length) { el.innerHTML = ''; return; }
@@ -285,7 +298,11 @@ function renderMessages(msgs) {
     return '<div class="msg-wrapper ' + m.role + '"><div class="msg-inner">' + avatar +
       '<div class="body"><div class="content">' + markdown(m.content) + '</div>' +
       ((m.citations||[]).length ? '<div class="citation-bar visible"><div class="label">Sources</div>' +
-        (m.citations||[]).map(function(c,j){return '<div class="citation-item"><span class="num">'+(j+1)+'</span><div class="info"><div class="ctitle">'+esc(c.title||'Source')+'</div><div class="csnippet">'+esc(c.snippet||'').substring(0,150)+'</div><div class="cmeta">Score: '+((c.score||0)*100).toFixed(0)+'%'+(c.page_number?' · Page '+c.page_number:'')+'</div></div></div>';}).join('')+'</div>':'') +
+        (m.citations||[]).map(function(c,j){
+          var link = citationLink(c);
+          var titleHtml = link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener" style="color:var(--accent);text-decoration:none">' + esc(c.title||'Source') + '</a>' : esc(c.title||'Source');
+          return '<div class="citation-item"><span class="num">'+(j+1)+'</span><div class="info"><div class="ctitle">'+titleHtml+'</div><div class="csnippet">'+esc(c.snippet||'').substring(0,150)+'</div><div class="cmeta">Score: '+((c.score||0)*100).toFixed(0)+'%'+(c.page_number?' · Page '+c.page_number:'')+'</div></div></div>';
+        }).join('')+'</div>':'') +
       '</div></div></div>';
   }).join('');
   el.scrollTop = el.scrollHeight;

@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import AsyncGenerator
 from uuid import UUID
 
+import asyncpg
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
@@ -30,6 +31,41 @@ from .routes import get_pipeline
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+POSTGRES_URL = os.getenv(
+    "POSTGRES_URL",
+    "postgresql://ragadmin:changeme_rag_2024@postgres:5432/ragpipeline",
+)
+_pg_pool: asyncpg.Pool | None = None
+
+
+async def _get_pg_pool() -> asyncpg.Pool:
+    global _pg_pool
+    if _pg_pool is None:
+        _pg_pool = await asyncpg.create_pool(POSTGRES_URL, min_size=1, max_size=5)
+    return _pg_pool
+
+
+async def _enrich_citations(citations: list[dict]) -> list[dict]:
+    """Fetch source_type/source_ref for each citation from PostgreSQL."""
+    if not citations:
+        return citations
+    doc_ids = list({UUID(c["doc_id"]) for c in citations})
+    try:
+        pool = await _get_pg_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT id, source_type, source_ref FROM documents WHERE id = ANY($1)",
+                doc_ids,
+            )
+        doc_meta = {str(r["id"]): (r["source_type"], r["source_ref"]) for r in rows}
+        for c in citations:
+            source_type, source_ref = doc_meta.get(str(c["doc_id"]), (None, None))
+            c["source_type"] = source_type
+            c["source_ref"] = source_ref
+    except Exception as exc:
+        logger.warning("Failed to enrich citations: %s", exc)
+    return citations
 
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE = "https://api.deepseek.com/v1"
@@ -133,6 +169,7 @@ async def send_message(conv_id: str, req: SendMessageRequest):
         }
         for c in (result.citations or [])
     ]
+    citations = await _enrich_citations(citations)
 
     # Save assistant message
     assistant_msg = {
@@ -194,6 +231,7 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
                 }
                 for c in (result.citations or [])
             ]
+            citations = await _enrich_citations(citations)
 
             # Stream answer tokens (word-by-word)
             words = full_response.split(" ")
