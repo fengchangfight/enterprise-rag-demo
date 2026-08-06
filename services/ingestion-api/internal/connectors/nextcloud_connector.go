@@ -167,6 +167,9 @@ func (c *NextcloudConnector) walk(ctx context.Context, folderURL, rel, aclTag st
 			childRel = rel + "/" + name
 		}
 		if prop.ResourceType.Collection != nil {
+			if limit > 0 && len(*out) >= limit {
+				return nil
+			}
 			if err := c.walk(ctx, c.baseURL+href, childRel, aclTag, limit, out); err != nil {
 				return err
 			}

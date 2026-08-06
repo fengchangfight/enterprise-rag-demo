@@ -52,6 +52,14 @@
   - Modal header 显示当前 source type badge（Nextcloud / Outline wiki）。
   - 切换 Type 时 header subtitle、badge、字段组、映射标签同步变化。
   - 支持点击 overlay、按 Escape、点 ×/Cancel 关闭 modal。
+
+### 修复 Nextcloud test connection 超时
+- 问题：admin portal 中 Test connection 对 Nextcloud 报 `context deadline exceeded`（PROPFIND Engineering/dataset 超时）。
+- 根因：`TestDataSourceConnection` 15s 超时；`nextcloud_connector.walk()` 在 `limit=1` 时仍会递归进入子目录，直到找到第一个文件，深层目录可能超时。
+- 修复：
+  - `walk()` 在递归进入子目录前也检查 `limit`，达到数量后立即停止。
+  - `TestDataSourceConnection` 超时从 15s 提高到 30s。
+- `rag-ingestion-api` 已 rebuild 并重启。
 - `testSourceConnection()` 增加按 source type 的必填项校验：
   - Nextcloud：Base URL、Username、Password 必填。
   - Outline：API Base URL、API Token 必填。
