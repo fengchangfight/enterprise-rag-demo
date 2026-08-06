@@ -47,7 +47,7 @@ async def _get_pg_pool() -> asyncpg.Pool:
 
 
 async def _enrich_citations(citations: list[dict]) -> list[dict]:
-    """Fetch source_type/source_ref for each citation from PostgreSQL."""
+    """Fetch source_type/source_ref/nextcloud_file_id for each citation from PostgreSQL."""
     if not citations:
         return citations
     doc_ids = list({UUID(c["doc_id"]) for c in citations})
@@ -55,14 +55,18 @@ async def _enrich_citations(citations: list[dict]) -> list[dict]:
         pool = await _get_pg_pool()
         async with pool.acquire() as conn:
             rows = await conn.fetch(
-                "SELECT id, source_type, source_ref FROM documents WHERE id = ANY($1)",
+                "SELECT id, source_type, source_ref, metadata->>'nextcloud_file_id' AS nextcloud_file_id FROM documents WHERE id = ANY($1)",
                 doc_ids,
             )
-        doc_meta = {str(r["id"]): (r["source_type"], r["source_ref"]) for r in rows}
+        doc_meta = {
+            str(r["id"]): (r["source_type"], r["source_ref"], r["nextcloud_file_id"])
+            for r in rows
+        }
         for c in citations:
-            source_type, source_ref = doc_meta.get(str(c["doc_id"]), (None, None))
+            source_type, source_ref, file_id = doc_meta.get(str(c["doc_id"]), (None, None, None))
             c["source_type"] = source_type
             c["source_ref"] = source_ref
+            c["nextcloud_file_id"] = file_id
     except Exception as exc:
         logger.warning("Failed to enrich citations: %s", exc)
     return citations
