@@ -29,19 +29,18 @@
 ### 5. 临时文件清理
 - 删除 `tmp_create_apikey.sql`、`tmp_create_diana_apikey.sql`。
 
-### 6. 公开测试数据已导入 Outline
+### 6. 公开测试数据已批量导入 Outline
 
-| Collection | 文档标题 | Outline 文档 ID | 来源 |
-|------------|----------|-----------------|------|
-| Engineering | Kubernetes Pod Security Admission | `d37f7987-7137-4831-9d2b-4f76c651ab60` | [kubernetes/website raw markdown](https://raw.githubusercontent.com/kubernetes/website/main/content/en/docs/concepts/security/pod-security-admission.md) |
-| Engineering | Kubernetes Pod Security Standards | `db300e7c-105b-47ca-8fb0-83975c51fe8f` | [kubernetes/website raw markdown](https://raw.githubusercontent.com/kubernetes/website/main/content/en/docs/concepts/security/pod-security-standards.md) |
-| Engineering | Kubernetes RBAC | `1e6e20fe-3c98-4cb2-9957-b592c649e65a` | [kubernetes/website raw markdown](https://raw.githubusercontent.com/kubernetes/website/main/content/en/docs/reference/access-authn-authz/rbac.md) |
-| Legal | California Consumer Privacy Act (CCPA) Full Text | `6928f5bf-d0fe-4edf-b00d-738e67d83f95` | [Osano CCPA Full Text](https://www.osano.com/ccpa-full-text) |
-| Legal | General Data Protection Regulation (GDPR) Full Text | `0a8b61d4-d10e-4138-a8d5-df590c8f0ba2` | [EUR-Lex Regulation 2016/679](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex%3A32016R0679) |
-| Legal | Contract Killer 3 (Sample Contract) | `ead2a3b7-13b7-42fc-9a1a-9f7abb386832` | [Contract Killer 3 gist](https://gist.github.com/markdwags/ad245b63a9275adca492a31eebd191b7) |
+使用 `scripts/seed_outline_bulk.py` 批量抓取并导入：
 
-- 通过 `documents.create` / `documents.update` API 导入；GDPR 单文档约 40 万字符，Outline 成功接受。
-- 已删除测试用的 placeholder 文档。
+| Collection | 数量 | 来源 |
+|------------|------|------|
+| Engineering | **~129 篇** | [kubernetes/website `content/en/docs/concepts/`](https://github.com/kubernetes/website/tree/main/content/en/docs/concepts) 下的 markdown 概念文档 |
+| Legal | **101 篇** | GDPR 99 个 Article（从 [EUR-Lex](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=celex%3A32016R0679) 拆分）+ CCPA 全文 + Contract Killer 3 示例合同 |
+
+- Engineering 第一批导入：创建 126 篇成功，29 篇因 Outline 内部错误/网络超时失败（保留 3 篇最初手动导入的 K8s 文档，总量约 129 篇）。
+- Legal 导入：GDPR Article 1–99 全部成功，加上已有的 CCPA 全文和 Contract Killer 模板，共 101 篇。
+- 脚本参数化：`OUTLINE_ADMIN_TOKEN` 从环境变量读取，不硬编码密钥。
 
 ### 7. 下一步
 - 实现 Outline wiki connector / crawler，按 collection 拉取文档并附带 group-level ACL metadata。
