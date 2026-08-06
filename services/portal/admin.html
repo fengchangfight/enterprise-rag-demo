@@ -566,9 +566,9 @@ function resetSourceForm(mode, source) {
   var pw = document.getElementById('nc-password');
   pw.value = '';
   pw.placeholder = mode === 'edit' ? '(unchanged)' : '';
-  // Outline fields
-  document.getElementById('ol-api-base-url').value = source && isOutline ? (cfg.api_base_url || '') : 'http://outline:3003';
-  document.getElementById('ol-public-url').value = source && isOutline ? (cfg.public_url || '') : 'http://localhost:6030';
+  // Outline fields (use connector defaults when not present in stored config)
+  document.getElementById('ol-api-base-url').value = (source && isOutline ? (cfg.api_base_url || '') : '') || 'http://outline:3003';
+  document.getElementById('ol-public-url').value = (source && isOutline ? (cfg.public_url || '') : '') || 'http://localhost:6030';
   var olToken = document.getElementById('ol-api-token');
   olToken.value = '';
   olToken.placeholder = mode === 'edit' ? '(unchanged)' : '';
@@ -686,6 +686,16 @@ function buildSourcePayload() {
 }
 async function testSourceConnection() {
   var isOutline = document.getElementById('nc-type').value === 'outline';
+  var secretEmpty = isOutline
+    ? !document.getElementById('ol-api-token').value.trim()
+    : !document.getElementById('nc-password').value.trim();
+  // Edit mode with an untouched password/token field: the test endpoint does not
+  // resolve "***" (only PUT does), so testing would fail with a misleading
+  // 401. Ask for the real secret instead; saving without testing is fine.
+  if (sourceForm.mode === 'edit' && secretEmpty) {
+    setTestResult('enter the ' + (isOutline ? 'API token' : 'password') + ' to test, or Save directly to keep the stored one', '');
+    return;
+  }
   // Type-specific required-field validation before hitting the backend.
   var missing = [];
   if (isOutline) {
@@ -698,16 +708,6 @@ async function testSourceConnection() {
   }
   if (missing.length) {
     setTestResult('✗ missing: ' + missing.join(', '), 'fail');
-    return;
-  }
-  // Edit mode with an untouched password/token field: the test endpoint does not
-  // resolve "***" (only PUT does), so testing would fail with a misleading
-  // 401. Ask for the real secret instead; saving without testing is fine.
-  var secretEmpty = isOutline
-    ? !document.getElementById('ol-api-token').value
-    : !document.getElementById('nc-password').value;
-  if (sourceForm.mode === 'edit' && secretEmpty) {
-    setTestResult('enter the ' + (isOutline ? 'API token' : 'password') + ' to test, or Save directly to keep the stored one', '');
     return;
   }
   var btn = document.getElementById('nc-test-btn');
