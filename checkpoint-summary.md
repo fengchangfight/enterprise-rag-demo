@@ -14,6 +14,48 @@
 
 ---
 
+## Query Pipeline 置信度与表格查询修复
+
+### 1. 问题
+- 表格/数据类查询（如 Alabama population、alcohol consumption）频繁触发 confidence gate，返回 fallback。
+- 跨编码器 reranker（ms-marco-MiniLM）对旧索引中的**巨型 table chunk**（整个 Excel 表一个 chunk）打分极低，因为它在 512 token 处截断，且不擅长理解表格格式。
+- LLM prompt 没有携带文档标题，导致 Alabama 查询时 LLM 因 chunk 内未出现 "2014" 而拒绝回答。
+- Pod Security Admission 查询原本返回拒绝，因为检索到的文档是 Pod Security **Policy/Standards**，不是 Admission。
+
+### 2. 修复
+- **Reranker 与原始检索分数混合**（`services/query-api/app/orchestration/pipeline.py`）
+  - 跨编码器只用于重排，最终分数 = `0.3 * 归一化 reranker 分数 + 0.7 * 原始 hybrid 检索分数`。
+  - 可通过 `RERANK_BLEND_ALPHA` 环境变量调整。
+  - 这样 dense retrieval 找到的表格 chunk 不会被 reranker 完全压到末尾。
+- **Prompt 增加文档标题**
+  - `_build_prompt()` 现在在每个 Source 前显示 `[Source N] {title}`。
+  - LLM 能从 `2014_usa_states.xlsx` 标题推断数据年份，减少误拒。
+  - prompt 措辞也更鼓励 LLM 在上下文包含明确事实时直接回答。
+- **Reranker service 长文本窗口**（`services/reranker-service/app/main.py`）
+  - 对超过 token 限制的 passage 做滑动窗口 rerank，取最高窗口分。
+  - 避免 512 token 截断导致表格/长段落 relevant 部分被截掉。
+- **Stream endpoint 适配**：`routes.py` 的 `query/stream` 现在传递 `RetrievedChunk` 列表而非纯字符串，保持 prompt 一致。
+
+### 3. 当前可用 Sample Queries
+| 查询 | 状态 | 引用 |
+|------|------|------|
+| What is HPKE and what does RFC 9180 define? | ✅ | rfc9180.pdf |
+| What is the KTREE transform in RFC 9227? | ✅ | rfc9227.pdf |
+| What cipher algorithms are used by RFC 9227 transforms? | ✅ | rfc9227.pdf |
+| What does RFC 9019 describe about IoT firmware updates? | ✅ | rfc9019.pdf |
+| What was Alabama's population in the 2014 USA states data? | ✅ | 2014_usa_states.xlsx |
+| What is the Process ID Limits and Reservations Kubernetes concept about? | ✅ | concepts_policy_pid-limiting.md |
+
+### 4. 仍受限的查询
+- **Which country had the highest alcohol consumption in the 2010 alcohol consumption by country data?** — 旧索引中酒精表仍是巨型 chunk，且查询需要跨整个表格取 max，当前 chunk 格式下 LLM 难以回答。需重 crawl 后生效。
+- **What is the Kubernetes Pod Security Admission policy and how does it work?** — 当前语料中只有 Pod Security **Policy/Standards** 文档，缺少专门讲 Pod Security Admission 的文档。检索到的上下文不足以直接回答 "how does it work"。
+
+### 5. Commit / Push
+- Commit: `e88c983`
+- 已 push 到 `origin master`
+
+---
+
 ## Query Pipeline 质量提升（向 99% 成功率推进）
 
 ### 1. 改动
