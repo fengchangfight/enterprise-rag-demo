@@ -1,3 +1,41 @@
+# Checkpoint Summary — 2026-08-06
+
+## Outline Wiki 多数据源准备（集中管理权限）
+
+### 1. 服务状态
+- Outline 容器已启动，`http://localhost:6030/` 返回 200。
+- Alice Chen API key：`ol_api_VRQvkmj06f4QMuMaIy1qMIAgGyXbBlM8Q86qWm`（workspace admin）。
+- Diana Chen API key：`ol_api_ac1cshFjeWWSQsJX5AGvQCgHQmMhixl6uvMZhN`（Legal group）。
+
+### 2. 从 Keycloak 同步的 Group
+| Group | Keycloak ID | Outline Group ID |
+|-------|-------------|------------------|
+| engineering | `fe53857b-20b6-4653-8e02-96a7d03d51ab` | `22bf278b-e5c8-40ca-bb82-a0e405246baf` |
+| legal | `88d2d637-8851-4623-966d-aff50494d56c` | `e203af23-37c3-4791-8216-148de161bb16` |
+
+### 3. 用户与 Group 映射
+- `alice.chen` → Engineering group（Outline admin）。
+- `diana.chen` → Legal group。
+
+### 4. Collection 隔离
+| Collection | ID | 所属 Group | 默认权限 | 结果 |
+|------------|----|------------|----------|------|
+| Engineering | `c7ed2bda-543c-4a28-8868-ab478a618802` | Engineering (read_write) | `null`（private）| 仅 Engineering group 可见 |
+| Legal | `c2e3b8f9-e4aa-4dd1-98f9-51440098f3c0` | Legal (read_write) | `null`（private）| 仅 Legal group 可见 |
+
+- 已确认：用 Diana 的 token 调用 `/api/collections.list` 只能看到 `Legal` + 默认 `Welcome`，看不到 `Engineering`。
+- 实现方式：把 collection 的默认 `permission` 设为 `null`，去掉所有 workspace member 的默认读权限，只保留对应 group 的 `read_write` ACL。
+
+### 5. 临时文件清理
+- 删除 `tmp_create_apikey.sql`、`tmp_create_diana_apikey.sql`。
+
+### 6. 下一步
+- 在 Engineering / Legal collection 里准备测试文档（page）。
+- 实现 Outline wiki connector / crawler，按 collection 拉取文档并附带 group-level ACL metadata。
+- 接入 RAG ingestion pipeline（与 nextcloud 共用 `general` vector space，或单独配置）。
+
+---
+
 # Checkpoint Summary — 2026-08-05
 
 ## Citation 体验修复
