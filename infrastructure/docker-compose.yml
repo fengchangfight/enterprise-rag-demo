@@ -784,6 +784,7 @@ services:
       - >-
         sed -i 's/secure: _env\.default\.isProduction/secure: false/g'
         /opt/outline/build/server/utils/passport.js
+        /opt/outline/build/server/utils/LogoutTokenStore.js
         && exec node build/server/index.js
     depends_on:
       postgres:
