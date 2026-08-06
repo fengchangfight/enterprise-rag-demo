@@ -35,6 +35,7 @@
 - **Copilot Chat UI 已打通**：`chat_routes.py` 不再直接调用 DeepSeek，而是调用 `RAGPipeline.execute()`；`/api/v1/chat/conversations/{id}/messages` 和 `/messages/stream` 均返回带 citation 的 assistant 消息。`rag-chat-ui` 容器已启动。
 - **修复 chat-ui stream 未传 Authorization**：导致通过 Keycloak 登录后 ACL 因 groups 为空而全部拒绝；已为 `/messages/stream` 请求补上 `Authorization: Bearer <token>`。
 - **citation 支持可点击链接**：后端从 PostgreSQL 补全 `source_type`/`source_ref`，前端对 Nextcloud 文档生成 `http://localhost:6032/apps/files/?dir=...&scrollto=...` 链接，点击后在新标签页打开源文件。
+- **citation 直接打开文件**：通过 WebDAV PROPFIND 批量回填 993/1004 个 Nextcloud 文档的 `nextcloud_file_id`；前端优先使用 `openfile=<file_id>` 参数，点击 citation 会直接打开 PDF/文件预览，而不是只定位到目录。
 - 表格类查询（如 Alabama population）仍受限于**旧索引中的表格 chunk 格式**；表格 chunk 策略优化仅对**新 crawl** 的文档生效，已存在的索引不会自动变更。重 crawl 后可验证表格问答。
 - 已 commit & push：
   - `f4aa70a` feat(query): add cross-encoder reranker service and improve retrieval confidence
