@@ -19,6 +19,10 @@
 - `buildSourceConfig()` 按 source type 生成正确结构：
   - Nextcloud：`{base_url, username, password, folders}`
   - Outline：`{api_base_url, public_url, api_token, collections}`
+- 移除 Ingestion pipeline 下拉框中的 `(use type default)` 占位选项：
+  - 直接列出所有 ingestion pipeline，默认 pipeline 标注 `★ default`。
+  - 新增/编辑 source 时，若未指定 `pipeline_id` 则自动选中租户默认 ingestion pipeline。
+  - `buildSourcePayload()` 始终显式带上 `pipeline_id`，避免“隐式默认”带来的困惑。
 - `testSourceConnection()` 对 Outline 检查 API token 而非 password。
 - Edit 模式下 secret 字段为空时发送 `"***"`，后端 `mergeMaskedConfig` 会保留原值。
 

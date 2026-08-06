@@ -184,7 +184,7 @@ details.json-details .json-view{margin-top:8px}
           <div class="field"><label>Public URL</label><input id="ol-public-url" placeholder="http://localhost:6030"></div>
           <div class="field"><label>API Token</label><input id="ol-api-token" type="password"></div>
         </div>
-        <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"><option value="">(use type default)</option></select></div>
+        <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"></select></div>
       </div>
       <div class="field" style="margin-bottom:8px"><label id="mapping-label">Folder → classification mapping</label></div>
       <div id="mapping-editor"></div>
@@ -553,7 +553,7 @@ function resetSourceForm(mode, source) {
   olToken.value = '';
   olToken.placeholder = mode === 'edit' ? '(unchanged)' : '';
   renderNcPipelineOptions();
-  document.getElementById('nc-pipeline').value = source ? (source.pipeline_id || '') : '';
+  document.getElementById('nc-pipeline').value = source ? (source.pipeline_id || defaultIngestionPipelineId()) : defaultIngestionPipelineId();
   document.getElementById('mapping-editor').innerHTML = '';
   var mapping = isOutline
     ? ((source && cfg.collections) || { Engineering: 'engineering', Legal: 'legal' })
@@ -645,10 +645,9 @@ function buildSourceConfig() {
 function buildSourcePayload() {
   var payload = {
     name: document.getElementById('nc-name').value.trim(),
-    config: buildSourceConfig()
+    config: buildSourceConfig(),
+    pipeline_id: document.getElementById('nc-pipeline').value || defaultIngestionPipelineId()
   };
-  var pipelineId = document.getElementById('nc-pipeline').value;
-  if (pipelineId) payload.pipeline_id = pipelineId;
   return payload;
 }
 async function testSourceConnection() {
@@ -723,12 +722,16 @@ function updateSaveButton() {
 function renderNcPipelineOptions() {
   var sel = document.getElementById('nc-pipeline');
   var keep = sel.value;
-  var html = '<option value="">(use type default)</option>';
+  var html = '';
   state.ingestionPipelines.forEach(function(p) {
-    html += '<option value="' + esc(p.id) + '">' + esc(p.pipeline_name) + '</option>';
+    html += '<option value="' + esc(p.id) + '">' + esc(p.pipeline_name) + (p.is_default ? ' ★ default' : '') + '</option>';
   });
-  sel.innerHTML = html;
+  sel.innerHTML = html || '<option value="">No ingestion pipeline available</option>';
   if (keep && Array.prototype.some.call(sel.options, function(o) { return o.value === keep; })) sel.value = keep;
+}
+function defaultIngestionPipelineId() {
+  var p = defaultPipeline('ingestion');
+  return p ? p.id : '';
 }
 
 // ── Ingestion Jobs (2s polling) ──
