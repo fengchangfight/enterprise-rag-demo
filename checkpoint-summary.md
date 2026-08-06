@@ -1,5 +1,29 @@
 # Checkpoint Summary — 2026-08-06
 
+## 数据清理：为重新 crawl 两个数据源做准备
+
+已按用户要求清空历史 ingestion 结果，保留 data source 配置：
+
+| 项目 | 清理前 | 清理后 |
+|------|--------|--------|
+| documents | 1,234（nextcloud 1,004 + outline 230） | 0 |
+| chunks | 51,701 | 0 |
+| ingestion_jobs | 10 | 0 |
+| Qdrant main collection | `rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024` | 已删除 |
+| data_sources | 2 | 2（保留，供重新 crawl） |
+| Kafka topics | 6 个 topic 有历史消息 | 已删除并自动重建 |
+
+操作步骤：
+1. 停止 `rag-normalizer-worker`、`rag-chunker-worker`、`rag-embedding-worker`、`rag-indexer-worker`。
+2. 删除 Kafka topics：`raw.documents`、`normalized.documents`、`chunked.text`、`embeddings.events`、`indexing.events`、`audit.events`。
+3. 在 PostgreSQL 中删除 tenant `00000000-0000-0000-0000-000000000001` 的 `ingestion_jobs` 和 `documents`（chunks 级联删除）。
+4. 调用 Qdrant API 删除 main RAG collection；semantic cache collection 保留。
+5. 重新启动 4 个 ingestion workers。
+
+现在可以从零开始分别对 Nextcloud 和 Outline 发起 crawl。
+
+---
+
 ## Admin Portal：Outline Wiki 数据源表单修复
 
 问题：
