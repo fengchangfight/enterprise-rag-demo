@@ -41,10 +41,10 @@ tr:last-child td{border-bottom:none}
 .test-result.ok{color:#2e7d32}
 .test-result.fail{color:#c62828}
 #source-form{display:none;border-top:1px solid #f0f0f0;margin-top:14px;padding-top:16px}
-.folder-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
-.folder-row input{flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
-.folder-row .arrow{color:#999;font-size:13px}
-.folder-row .rm{background:none;border:none;color:#c62828;cursor:pointer;font-size:16px;padding:0 4px}
+.mapping-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
+.mapping-row input{flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.mapping-row .arrow{color:#999;font-size:13px}
+.mapping-row .rm{background:none;border:none;color:#c62828;cursor:pointer;font-size:16px;padding:0 4px}
 .error-bar{background:#fdecea;color:#c62828;border:1px solid #f5c6c6;border-radius:8px;padding:10px 16px;font-size:13px;margin-bottom:16px;display:none;align-items:flex-start;justify-content:space-between;gap:12px}
 .error-bar.show{display:flex}
 .error-bar .close{background:none;border:none;color:#c62828;cursor:pointer;font-size:15px;line-height:1}
@@ -187,9 +187,9 @@ details.json-details .json-view{margin-top:8px}
         <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"><option value="">(use type default)</option></select></div>
       </div>
       <div class="field" style="margin-bottom:8px"><label id="mapping-label">Folder → classification mapping</label></div>
-      <div id="folders-editor"></div>
+      <div id="mapping-editor"></div>
       <div class="toolbar" style="margin-top:4px">
-        <button class="btn secondary sm" onclick="addFolderRow();markTestStale()">+ Add folder</button>
+        <button class="btn secondary sm" id="mapping-add-btn" onclick="addMappingRow();markTestStale()">+ Add folder</button>
         <button class="btn secondary sm" id="nc-test-btn" onclick="testSourceConnection()">Test connection</button>
         <span id="nc-test-result" class="test-result"></span>
       </div>
@@ -510,15 +510,15 @@ async function triggerCrawl(sourceId, btn, limit, mode) {
 // reads return it masked as "***") and the test is optional.
 var sourceForm = { mode: 'add', editingId: null, testPassed: false };
 
-function addFolderRow(folder, classification) {
+function addMappingRow(key, value) {
   var isOutline = document.getElementById('nc-type').value === 'outline';
   var row = document.createElement('div');
-  row.className = 'folder-row';
-  row.innerHTML = '<input class="f-folder" placeholder="' + (isOutline ? 'Collection (e.g. Engineering)' : 'Folder (e.g. Engineering)') + '" value="' + esc(folder || '') + '">' +
+  row.className = 'mapping-row';
+  row.innerHTML = '<input class="m-key" placeholder="' + (isOutline ? 'Collection (e.g. Engineering)' : 'Folder (e.g. Engineering)') + '" value="' + esc(key || '') + '">' +
     '<span class="arrow">→</span>' +
-    '<input class="f-class" placeholder="' + (isOutline ? 'ACL tag (e.g. engineering)' : 'classification (e.g. engineering)') + '" value="' + esc(classification || '') + '">' +
+    '<input class="m-value" placeholder="' + (isOutline ? 'ACL tag (e.g. engineering)' : 'classification (e.g. engineering)') + '" value="' + esc(value || '') + '">' +
     '<button class="rm" title="Remove" onclick="this.parentElement.remove();markTestStale()">×</button>';
-  document.getElementById('folders-editor').appendChild(row);
+  document.getElementById('mapping-editor').appendChild(row);
 }
 function toggleSourceForm() {
   var form = document.getElementById('source-form');
@@ -554,11 +554,11 @@ function resetSourceForm(mode, source) {
   olToken.placeholder = mode === 'edit' ? '(unchanged)' : '';
   renderNcPipelineOptions();
   document.getElementById('nc-pipeline').value = source ? (source.pipeline_id || '') : '';
-  document.getElementById('folders-editor').innerHTML = '';
+  document.getElementById('mapping-editor').innerHTML = '';
   var mapping = isOutline
     ? ((source && cfg.collections) || { Engineering: 'engineering', Legal: 'legal' })
     : ((source && cfg.folders) || { Engineering: 'engineering', Legal: 'legal' });
-  Object.keys(mapping).forEach(function(f) { addFolderRow(f, mapping[f]); });
+  Object.keys(mapping).forEach(function(f) { addMappingRow(f, mapping[f]); });
   onSourceTypeChange();
   hideNameError();
   setTestResult('', '');
@@ -574,8 +574,13 @@ function onSourceTypeChange() {
   document.getElementById('mapping-label').textContent = isOutline
     ? 'Collection → ACL tag mapping'
     : 'Folder → classification mapping';
-  var addBtn = document.querySelector('#source-form .toolbar button[onclick^="addFolderRow"]');
+  var addBtn = document.getElementById('mapping-add-btn');
   if (addBtn) addBtn.textContent = isOutline ? '+ Add collection' : '+ Add folder';
+  // Update placeholders on existing rows to match the selected source type.
+  Array.prototype.forEach.call(document.querySelectorAll('#mapping-editor .mapping-row'), function(row) {
+    row.querySelector('.m-key').placeholder = isOutline ? 'Collection (e.g. Engineering)' : 'Folder (e.g. Engineering)';
+    row.querySelector('.m-value').placeholder = isOutline ? 'ACL tag (e.g. engineering)' : 'classification (e.g. engineering)';
+  });
   markTestStale();
 }
 function editSource(id) {
@@ -606,10 +611,10 @@ function markTestStale() {
 }
 function buildSourceConfig() {
   var mapping = {};
-  var rows = document.querySelectorAll('#folders-editor .folder-row');
+  var rows = document.querySelectorAll('#mapping-editor .mapping-row');
   for (var i = 0; i < rows.length; i++) {
-    var f = rows[i].querySelector('.f-folder').value.trim();
-    var c = rows[i].querySelector('.f-class').value.trim();
+    var f = rows[i].querySelector('.m-key').value.trim();
+    var c = rows[i].querySelector('.m-value').value.trim();
     if (f) mapping[f] = c || 'internal';
   }
   var isOutline = document.getElementById('nc-type').value === 'outline';

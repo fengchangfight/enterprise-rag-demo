@@ -12,9 +12,10 @@
   - API Base URL（内部 API，默认 `http://outline:3003`）
   - Public URL（citation 用浏览器地址，默认 `http://localhost:6030`）
   - API Token（敏感字段，edit 模式下留空表示沿用已存 token）
-- 映射编辑器根据类型切换标签：
-  - Nextcloud：`Folder → classification mapping`
-  - Outline：`Collection → ACL tag mapping`
+- 映射编辑器重构为与类型无关的 `mapping-row` / `m-key` / `m-value`，避免 Outline 配置里出现 “folder” 字样：
+  - Nextcloud 下标签/占位符显示 `Folder → classification mapping`
+  - Outline 下标签/占位符显示 `Collection → ACL tag mapping`
+- 切换 Type 时，字段组、映射标签、占位符、添加按钮文案都会联动更新。
 - `buildSourceConfig()` 按 source type 生成正确结构：
   - Nextcloud：`{base_url, username, password, folders}`
   - Outline：`{api_base_url, public_url, api_token, collections}`
