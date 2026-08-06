@@ -23,7 +23,10 @@
   - 直接列出所有 ingestion pipeline，默认 pipeline 标注 `★ default`。
   - 新增/编辑 source 时，若未指定 `pipeline_id` 则自动选中租户默认 ingestion pipeline。
   - `buildSourcePayload()` 始终显式带上 `pipeline_id`，避免“隐式默认”带来的困惑。
-- `testSourceConnection()` 对 Outline 检查 API token 而非 password。
+- `testSourceConnection()` 增加按 source type 的必填项校验：
+  - Nextcloud：Base URL、Username、Password 必填。
+  - Outline：API Base URL、API Token 必填。
+  - 缺失字段直接在前端提示，不再把不完整配置发到后端。
 - Edit 模式下 secret 字段为空时发送 `"***"`，后端 `mergeMaskedConfig` 会保留原值。
 
 注意：

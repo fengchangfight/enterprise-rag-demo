@@ -651,10 +651,24 @@ function buildSourcePayload() {
   return payload;
 }
 async function testSourceConnection() {
+  var isOutline = document.getElementById('nc-type').value === 'outline';
+  // Type-specific required-field validation before hitting the backend.
+  var missing = [];
+  if (isOutline) {
+    if (!document.getElementById('ol-api-base-url').value.trim()) missing.push('API Base URL');
+    if (!document.getElementById('ol-api-token').value.trim()) missing.push('API Token');
+  } else {
+    if (!document.getElementById('nc-base-url').value.trim()) missing.push('Base URL');
+    if (!document.getElementById('nc-username').value.trim()) missing.push('Username');
+    if (!document.getElementById('nc-password').value.trim()) missing.push('Password');
+  }
+  if (missing.length) {
+    setTestResult('✗ missing: ' + missing.join(', '), 'fail');
+    return;
+  }
   // Edit mode with an untouched password/token field: the test endpoint does not
   // resolve "***" (only PUT does), so testing would fail with a misleading
   // 401. Ask for the real secret instead; saving without testing is fine.
-  var isOutline = document.getElementById('nc-type').value === 'outline';
   var secretEmpty = isOutline
     ? !document.getElementById('ol-api-token').value
     : !document.getElementById('nc-password').value;
