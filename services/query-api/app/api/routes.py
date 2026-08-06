@@ -102,7 +102,7 @@ async def query_stream(req: QueryRequest):
             })}
 
             # Generate (stream tokens)
-            context_chunks = [c.content for c in ranked[:5]]
+            context_chunks = ranked[:5]
             token_idx = 0
             async for token in pipeline.generate_stream(req.query, context_chunks):
                 yield {"event": "token", "data": json.dumps({

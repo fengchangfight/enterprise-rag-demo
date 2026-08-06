@@ -291,7 +291,7 @@ class RAGPipeline:
             ctx.model = routing.model
 
             # ── Step 7: Generate (with circuit breaker + degradation fallback) ──
-            context = [c.content for c in ranked[:5]]
+            context = ranked[:5]
             try:
                 answer = await self.resilience.circuit_breakers["litellm"].acall(
                     self._generate_with_model,
@@ -308,7 +308,8 @@ class RAGPipeline:
                     is_error = True
 
             # ── Step 8: Output Guard ──
-            output_guard_result = self.output_guard.check(answer, context)
+            context_texts = [c.content for c in context]
+            output_guard_result = self.output_guard.check(answer, context_texts)
             guard_report.output_result = output_guard_result
 
             if output_guard_result.blocked:
@@ -319,7 +320,7 @@ class RAGPipeline:
             # ── Step 8.5: Confidence Gate ──
             confidence_scores = ConfidenceScores(
                 retrieval_confidence=compute_retrieval_confidence(ranked),
-                answer_confidence=compute_answer_confidence(answer, context, output_guard_result.grounding_score),
+                answer_confidence=compute_answer_confidence(answer, context_texts, output_guard_result.grounding_score),
                 retrieval_count=len(chunks),
                 reranked_count=len(ranked),
             )
@@ -419,7 +420,7 @@ class RAGPipeline:
                     "degradation_level": degradation.name,
                     "retrieval_confidence": confidence_scores.retrieval_confidence,
                     "answer_confidence": confidence_scores.answer_confidence,
-                    "prompt_tokens": len("\n".join(context)) // 4,
+                    "prompt_tokens": len("\n".join(context_texts)) // 4,
                     "completion_tokens": len(answer) // 4,
                     "latency_ms": round(latency_ms, 2),
                     "retrieval_targets": [
@@ -457,7 +458,7 @@ class RAGPipeline:
     async def rerank(self, query: str, chunks: list[RetrievedChunk]) -> list[RetrievedChunk]:
         return await self._rerank(query, chunks) if RERANKER_ENABLED else sorted(chunks, key=lambda c: c.score, reverse=True)[:5]
 
-    async def generate_stream(self, query: str, context_chunks: list[str]) -> AsyncGenerator[str, None]:
+    async def generate_stream(self, query: str, context_chunks: list[RetrievedChunk]) -> AsyncGenerator[str, None]:
         routing = self.router.classify(query)
         prompt = self._build_prompt(query, context_chunks)
         async for token in self._generate_stream(prompt, routing.model, routing.temperature, routing.max_tokens):
@@ -693,6 +694,14 @@ class RAGPipeline:
         if not chunks:
             return []
 
+        # Preserve the original hybrid fusion scores; the cross-encoder is great at
+        # reordering passages, but its raw logits are not well calibrated across
+        # different passage types (e.g. giant table chunks vs. prose). We blend
+        # reranker order with the original retrieval score so high-quality dense
+        # retrieval (e.g. table rows) is not completely demoted by low cross-encoder
+        # scores.
+        original_by_chunk = {id(c): c.score for c in chunks}
+
         # Try the dedicated cross-encoder reranker service first.
         try:
             passages = [c.content for c in chunks]
@@ -704,15 +713,26 @@ class RAGPipeline:
             if resp.status_code == 200:
                 data = resp.json()
                 scored = {r["index"]: r["score"] for r in data["results"]}
+                rerank_scores = [scored.get(idx, c.score) for idx, c in enumerate(chunks)]
+                min_r, max_r = min(rerank_scores), max(rerank_scores)
+                rng_r = max_r - min_r if max_r > min_r else 1.0
+
+                # Blend: 30% reranker, 70% original retrieval score.
+                # Cross-encoder logits are not calibrated for long table chunks,
+                # so we trust the hybrid retrieval score more than the reranker.
+                RERANK_BLEND_ALPHA = float(os.getenv("RERANK_BLEND_ALPHA", "0.3"))
                 for idx, c in enumerate(chunks):
-                    c.score = scored.get(idx, c.score)
-                ranked = sorted(chunks, key=lambda c: c.score, reverse=True)
+                    norm_rerank = (rerank_scores[idx] - min_r) / rng_r
+                    original = original_by_chunk[id(c)]
+                    c.score = RERANK_BLEND_ALPHA * norm_rerank + (1 - RERANK_BLEND_ALPHA) * original
+
+                rerank_sorted = sorted(chunks, key=lambda c: c.score, reverse=True)
                 logger.info(
                     "Cross-encoder rerank: %d chunks, top_score=%.4f, latency_ms=%.2f",
-                    len(ranked), ranked[0].score if ranked else 0,
+                    len(rerank_sorted), rerank_sorted[0].score if rerank_sorted else 0,
                     data.get("latency_ms", 0),
                 )
-                return ranked[:10]
+                return rerank_sorted[:10]
             logger.warning("Reranker service returned %d, falling back to MMR", resp.status_code)
         except Exception as e:
             logger.warning("Reranker service call failed: %s, falling back to MMR", e)
@@ -738,13 +758,14 @@ class RAGPipeline:
             remaining.sort(key=lambda c: c.score, reverse=True)
         return ranked[:10]
 
-    def _build_prompt(self, query: str, context_chunks: list[str]) -> str:
+    def _build_prompt(self, query: str, context_chunks: list[RetrievedChunk]) -> str:
         context_section = "\n".join(
-            f"\n--- [Source {i+1}] ---\n{chunk}" for i, chunk in enumerate(context_chunks)
+            f"\n--- [Source {i+1}] {c.title} ---\n{c.content}"
+            for i, c in enumerate(context_chunks)
         )
-        return f"""You are an enterprise AI assistant. Answer based ONLY on the provided context.
-If the context does not contain the answer, say: "Based on the available documents, I cannot answer this question."
-Cite sources using [Source N] markers.
+        return f"""You are an enterprise AI assistant. Use the provided context to answer the question.
+If the context truly contains no relevant information, say: "Based on the available documents, I cannot answer this question."
+When the context contains clear facts, give a concise, accurate answer and cite the source with [Source N] markers.
 
 Context:
 {context_section}
@@ -754,7 +775,7 @@ Question: {query}
 Answer:"""
 
     async def _generate_with_model(
-        self, query: str, context_chunks: list[str],
+        self, query: str, context_chunks: list[RetrievedChunk],
         model: str, temperature: float, max_tokens: int,
     ) -> str:
         """Generate response using the configured generator adapter."""

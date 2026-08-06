@@ -107,6 +107,63 @@ async def health():
     )
 
 
+def _score_passage(model, query: str, passage: str, max_length: int = 512) -> float:
+    """Score a single passage, using sliding windows for long passages.
+
+    Cross-encoders truncate at `max_length` tokens. For long documents like
+    tables, the relevant row may fall outside the first window. We split the
+    passage into overlapping token windows and return the best score.
+    """
+    tokenizer = getattr(model, "tokenizer", None)
+    if tokenizer is None:
+        # Fallback: single prediction if tokenizer is unavailable.
+        score = model.predict([[query, passage]], show_progress_bar=False, convert_to_numpy=True)
+        try:
+            score = score.tolist()
+        except AttributeError:
+            score = list(score)
+        return float(score[0])
+
+    query_tokens = tokenizer.tokenize(query)
+    # Reserve tokens for query, special tokens and a small margin.
+    max_passage_tokens = max_length - len(query_tokens) - 6
+    if max_passage_tokens < 64:
+        max_passage_tokens = 64
+
+    passage_tokens = tokenizer.tokenize(passage)
+    if len(passage_tokens) <= max_passage_tokens:
+        score = model.predict([[query, passage]], show_progress_bar=False, convert_to_numpy=True)
+        try:
+            score = score.tolist()
+        except AttributeError:
+            score = list(score)
+        return float(score[0])
+
+    # Sliding windows with 50% overlap.
+    stride = max_passage_tokens // 2
+    windows: list[str] = []
+    for i in range(0, len(passage_tokens), stride):
+        window_tokens = passage_tokens[i : i + max_passage_tokens]
+        window_ids = tokenizer.convert_tokens_to_ids(window_tokens)
+        window_text = tokenizer.decode(window_ids, skip_special_tokens=True)
+        windows.append(window_text)
+        if i + max_passage_tokens >= len(passage_tokens):
+            break
+
+    pairs = [[query, w] for w in windows]
+    scores = model.predict(pairs, show_progress_bar=False, convert_to_numpy=True)
+    try:
+        scores = scores.tolist()
+    except AttributeError:
+        scores = list(scores)
+    best = max(float(s) for s in scores)
+    logger.debug(
+        "Windowed rerank: query=%r windows=%d best=%.4f",
+        query[:60], len(windows), best,
+    )
+    return best
+
+
 @app.post("/rerank", response_model=RerankResponse)
 async def rerank(req: RerankRequest):
     import time
@@ -114,25 +171,18 @@ async def rerank(req: RerankRequest):
     start = time.perf_counter()
     model = _load_model()
 
-    pairs = [[req.query, p] for p in req.passages]
     try:
-        scores = model.predict(pairs, show_progress_bar=False, convert_to_numpy=True)
+        raw_scores = [_score_passage(model, req.query, p) for p in req.passages]
     except Exception as exc:
         logger.exception("Reranking failed")
         raise HTTPException(502, f"reranker inference failed: {exc}") from exc
-
-    # scores may be a numpy array or list
-    try:
-        scores = scores.tolist()
-    except AttributeError:
-        scores = list(scores)
 
     # MS-MARCO cross-encoders output logits. Convert to probabilities so callers
     # can interpret scores on a stable 0-1 scale and combine them safely.
     def _sigmoid(x: float) -> float:
         return 1.0 / (1.0 + math.exp(-x))
 
-    scores = [_sigmoid(s) for s in scores]
+    scores = [_sigmoid(s) for s in raw_scores]
 
     indexed = sorted(
         enumerate(scores),
