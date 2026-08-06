@@ -845,9 +845,21 @@ function renderJobCard(id) {
     var lines = Array.isArray(d.error_log) ? d.error_log.slice(0, 5) : String(d.error_log).split('\n').slice(0, 5);
     errLog = '<div class="error-log">' + esc(lines.join('\n')) + '</div>';
   }
+  var sourceType = d.source_type || 'unknown';
+  var sourceName = '';
+  var sourceId = '';
+  if (d.source_config) {
+    sourceName = d.source_config.source_name || d.source_config.name || '';
+    sourceId = d.source_config.source_id || '';
+  }
+  var sourceInfo = '<span class="badge purple">' + esc(sourceType) + '</span>';
+  if (sourceName) {
+    sourceInfo += ' <span class="muted">' + esc(sourceName) + (sourceId ? ' · ' + esc(sourceId.slice(0, 8)) : '') + '</span>';
+  }
   return '<div class="job-card">' +
-    '<div class="head"><span class="badge ' + cls + '">' + esc(st) + '</span>' +
-    '<span class="jid">' + esc(id) + '</span>' +
+    '<div class="head">' + sourceInfo +
+    '<span class="badge ' + cls + '" style="margin-left:auto">' + esc(st) + '</span></div>' +
+    '<div class="head" style="margin-top:6px"><span class="jid">' + esc(id) + '</span>' +
     '<span class="muted">' + (d.created_by ? 'by ' + esc(d.created_by) + ' · ' : 'by system · ') + 'started ' + fmtTime(d.started_at) + (d.completed_at ? ' · finished ' + fmtTime(d.completed_at) : '') + '</span></div>' +
     '<div class="progress"><div class="bar" style="width:' + pct + '%"></div></div>' +
     '<div class="counts">total ' + total + ' · processed ' + (d.processed_docs || 0) + ' · failed ' + (d.failed_docs || 0) + ' (' + pct + '%)</div>' +
