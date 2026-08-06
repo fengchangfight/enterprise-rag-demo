@@ -60,6 +60,14 @@
   - `walk()` 在递归进入子目录前也检查 `limit`，达到数量后立即停止。
   - `TestDataSourceConnection` 超时从 15s 提高到 30s。
 - `rag-ingestion-api` 已 rebuild 并重启。
+
+### 修复 Outline test connection 误报 missing
+- 问题：编辑已存在的 Outline source 时，Test connection 提示 `missing: API Base URL, API Token`。
+- 根因：早期创建的 Outline source config 里只有 `api_token` + `collections`，没有 `api_base_url`/`public_url`（connector 内部有默认值）。modal 编辑表单从 cfg 读取，导致这两个字段为空；同时 edit 模式下 token 字段为空应视为“保留原值”，却被 required 校验拦截。
+- 修复：
+  - `resetSourceForm()` 对 Outline 的 `api_base_url`/`public_url` 使用 `cfg 值 || 连接器默认值`。
+  - `testSourceConnection()` 先判断 edit + secret 为空，提示“输入 token/password 测试，或直接 Save 保留原值”；不再报 missing。
+  - add 模式下仍要求填写所有必填项。
 - `testSourceConnection()` 增加按 source type 的必填项校验：
   - Nextcloud：Base URL、Username、Password 必填。
   - Outline：API Base URL、API Token 必填。
