@@ -1,5 +1,31 @@
 # Checkpoint Summary — 2026-08-06
 
+## Admin Portal：Outline Wiki 数据源表单修复
+
+问题：
+- Data Sources 编辑表单中，Type 下拉框的 `outline` 选项被 `disabled` 并显示 “(coming soon)”。
+- 表单字段只针对 Nextcloud（Base URL / Username / Password / Folder mapping），编辑 Outline source 时无法正确显示/修改其配置。
+
+修复（`services/portal/admin.html`）：
+- 启用 `outline` 选项，移除 disabled 与 “coming soon” 文案。
+- 新增 Outline 专用字段组：
+  - API Base URL（内部 API，默认 `http://outline:3003`）
+  - Public URL（citation 用浏览器地址，默认 `http://localhost:6030`）
+  - API Token（敏感字段，edit 模式下留空表示沿用已存 token）
+- 映射编辑器根据类型切换标签：
+  - Nextcloud：`Folder → classification mapping`
+  - Outline：`Collection → ACL tag mapping`
+- `buildSourceConfig()` 按 source type 生成正确结构：
+  - Nextcloud：`{base_url, username, password, folders}`
+  - Outline：`{api_base_url, public_url, api_token, collections}`
+- `testSourceConnection()` 对 Outline 检查 API token 而非 password。
+- Edit 模式下 secret 字段为空时发送 `"***"`，后端 `mergeMaskedConfig` 会保留原值。
+
+注意：
+- `services/portal` 通过 nginx volume mount 到容器，刷新浏览器即可生效，无需 rebuild 镜像。
+
+---
+
 ## 文档同步更新（Outline / 多数据源 / Admin UI 相关）
 
 为使 `docs/` 下文档与当前实现保持逻辑一致，已更新以下文档：

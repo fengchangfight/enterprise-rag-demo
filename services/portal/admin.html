@@ -165,20 +165,28 @@ details.json-details .json-view{margin-top:8px}
         <button class="btn secondary sm" onclick="closeSourceForm()">Collapse ×</button>
       </div>
       <div class="form-grid">
-        <div class="field"><label>Type</label><select id="nc-type">
+        <div class="field"><label>Type</label><select id="nc-type" onchange="onSourceTypeChange()">
           <option value="nextcloud">Nextcloud (WebDAV)</option>
-          <option value="outline" disabled>Outline wiki (coming soon)</option>
+          <option value="outline">Outline wiki</option>
         </select></div>
-        <!-- Config fields below are Nextcloud-specific; future source types (e.g. Outline) get their own fieldset here -->
         <div class="field"><label>Name</label><input id="nc-name">
           <div class="field-error" id="nc-name-error">A source with this name already exists</div>
         </div>
-        <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
-        <div class="field"><label>Username</label><input id="nc-username"></div>
-        <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
-        <div class="field"><label>Ingestion pipeline</label><select id="nc-pipeline"><option value="">(use type default)</option></select></div>
+        <!-- Nextcloud-specific fields -->
+        <div id="nc-fields-nextcloud" class="form-grid" style="grid-column:1/-1">
+          <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
+          <div class="field"><label>Username</label><input id="nc-username"></div>
+          <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
+        </div>
+        <!-- Outline-specific fields -->
+        <div id="nc-fields-outline" class="form-grid" style="grid-column:1/-1;display:none">
+          <div class="field"><label>API Base URL</label><input id="ol-api-base-url" placeholder="http://outline:3003"></div>
+          <div class="field"><label>Public URL</label><input id="ol-public-url" placeholder="http://localhost:6030"></div>
+          <div class="field"><label>API Token</label><input id="ol-api-token" type="password"></div>
+        </div>
+        <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"><option value="">(use type default)</option></select></div>
       </div>
-      <div class="field" style="margin-bottom:8px"><label>Folder → classification mapping</label></div>
+      <div class="field" style="margin-bottom:8px"><label id="mapping-label">Folder → classification mapping</label></div>
       <div id="folders-editor"></div>
       <div class="toolbar" style="margin-top:4px">
         <button class="btn secondary sm" onclick="addFolderRow();markTestStale()">+ Add folder</button>
@@ -503,11 +511,12 @@ async function triggerCrawl(sourceId, btn, limit, mode) {
 var sourceForm = { mode: 'add', editingId: null, testPassed: false };
 
 function addFolderRow(folder, classification) {
+  var isOutline = document.getElementById('nc-type').value === 'outline';
   var row = document.createElement('div');
   row.className = 'folder-row';
-  row.innerHTML = '<input class="f-folder" placeholder="Folder (e.g. Engineering)" value="' + esc(folder || '') + '">' +
+  row.innerHTML = '<input class="f-folder" placeholder="' + (isOutline ? 'Collection (e.g. Engineering)' : 'Folder (e.g. Engineering)') + '" value="' + esc(folder || '') + '">' +
     '<span class="arrow">→</span>' +
-    '<input class="f-class" placeholder="classification (e.g. engineering)" value="' + esc(classification || '') + '">' +
+    '<input class="f-class" placeholder="' + (isOutline ? 'ACL tag (e.g. engineering)' : 'classification (e.g. engineering)') + '" value="' + esc(classification || '') + '">' +
     '<button class="rm" title="Remove" onclick="this.parentElement.remove();markTestStale()">×</button>';
   document.getElementById('folders-editor').appendChild(row);
 }
@@ -529,23 +538,45 @@ function resetSourceForm(mode, source) {
   var typeSel = document.getElementById('nc-type');
   typeSel.value = (source && source.source_type) || 'nextcloud';
   typeSel.disabled = mode === 'edit';  // source_type is immutable after registration
-  document.getElementById('nc-name').value = source ? (source.name || '') : 'Nextcloud';
-  document.getElementById('nc-base-url').value = source ? (cfg.base_url || '') : 'http://nextcloud:80';
-  document.getElementById('nc-username').value = source ? (cfg.username || '') : 'admin';
+  var isOutline = typeSel.value === 'outline';
+  document.getElementById('nc-name').value = source ? (source.name || '') : (isOutline ? 'Outline Wiki' : 'Nextcloud');
+  // Nextcloud fields
+  document.getElementById('nc-base-url').value = source && !isOutline ? (cfg.base_url || '') : 'http://nextcloud:80';
+  document.getElementById('nc-username').value = source && !isOutline ? (cfg.username || '') : 'admin';
   var pw = document.getElementById('nc-password');
-  pw.value = '';  // never prefill: config.password comes back masked as "***"
+  pw.value = '';
   pw.placeholder = mode === 'edit' ? '(unchanged)' : '';
+  // Outline fields
+  document.getElementById('ol-api-base-url').value = source && isOutline ? (cfg.api_base_url || '') : 'http://outline:3003';
+  document.getElementById('ol-public-url').value = source && isOutline ? (cfg.public_url || '') : 'http://localhost:6030';
+  var olToken = document.getElementById('ol-api-token');
+  olToken.value = '';
+  olToken.placeholder = mode === 'edit' ? '(unchanged)' : '';
   renderNcPipelineOptions();
   document.getElementById('nc-pipeline').value = source ? (source.pipeline_id || '') : '';
   document.getElementById('folders-editor').innerHTML = '';
-  var folders = (source && cfg.folders) || { Engineering: 'engineering', Legal: 'legal' };
-  Object.keys(folders).forEach(function(f) { addFolderRow(f, folders[f]); });
+  var mapping = isOutline
+    ? ((source && cfg.collections) || { Engineering: 'engineering', Legal: 'legal' })
+    : ((source && cfg.folders) || { Engineering: 'engineering', Legal: 'legal' });
+  Object.keys(mapping).forEach(function(f) { addFolderRow(f, mapping[f]); });
+  onSourceTypeChange();
   hideNameError();
   setTestResult('', '');
   document.getElementById('nc-cancel-btn').style.display = mode === 'edit' ? '' : 'none';
   document.getElementById('nc-save-btn').textContent = mode === 'edit' ? 'Save changes' : 'Register source';
   updateSaveButton();
   document.getElementById('source-form').style.display = 'block';
+}
+function onSourceTypeChange() {
+  var isOutline = document.getElementById('nc-type').value === 'outline';
+  document.getElementById('nc-fields-nextcloud').style.display = isOutline ? 'none' : '';
+  document.getElementById('nc-fields-outline').style.display = isOutline ? '' : 'none';
+  document.getElementById('mapping-label').textContent = isOutline
+    ? 'Collection → ACL tag mapping'
+    : 'Folder → classification mapping';
+  var addBtn = document.querySelector('#source-form .toolbar button[onclick^="addFolderRow"]');
+  if (addBtn) addBtn.textContent = isOutline ? '+ Add collection' : '+ Add folder';
+  markTestStale();
 }
 function editSource(id) {
   var s = null;
@@ -574,22 +605,36 @@ function markTestStale() {
   updateSaveButton();
 }
 function buildSourceConfig() {
-  var folders = {};
+  var mapping = {};
   var rows = document.querySelectorAll('#folders-editor .folder-row');
   for (var i = 0; i < rows.length; i++) {
     var f = rows[i].querySelector('.f-folder').value.trim();
     var c = rows[i].querySelector('.f-class').value.trim();
-    if (f) folders[f] = c || 'internal';
+    if (f) mapping[f] = c || 'internal';
   }
-  var config = {
-    base_url: document.getElementById('nc-base-url').value.trim(),
-    username: document.getElementById('nc-username').value.trim(),
-    password: document.getElementById('nc-password').value,
-    folders: folders
-  };
-  // Edit mode with an untouched password field: "***" tells the backend to
-  // keep the stored secret.
-  if (sourceForm.mode === 'edit' && !config.password) config.password = '***';
+  var isOutline = document.getElementById('nc-type').value === 'outline';
+  var config;
+  if (isOutline) {
+    config = {
+      api_base_url: document.getElementById('ol-api-base-url').value.trim(),
+      public_url: document.getElementById('ol-public-url').value.trim(),
+      api_token: document.getElementById('ol-api-token').value,
+      collections: mapping
+    };
+    // Edit mode with an untouched token field: "***" tells the backend to
+    // keep the stored secret.
+    if (sourceForm.mode === 'edit' && !config.api_token) config.api_token = '***';
+  } else {
+    config = {
+      base_url: document.getElementById('nc-base-url').value.trim(),
+      username: document.getElementById('nc-username').value.trim(),
+      password: document.getElementById('nc-password').value,
+      folders: mapping
+    };
+    // Edit mode with an untouched password field: "***" tells the backend to
+    // keep the stored secret.
+    if (sourceForm.mode === 'edit' && !config.password) config.password = '***';
+  }
   return config;
 }
 function buildSourcePayload() {
@@ -602,11 +647,15 @@ function buildSourcePayload() {
   return payload;
 }
 async function testSourceConnection() {
-  // Edit mode with an untouched password field: the test endpoint does not
+  // Edit mode with an untouched password/token field: the test endpoint does not
   // resolve "***" (only PUT does), so testing would fail with a misleading
-  // 401. Ask for the real password instead; saving without testing is fine.
-  if (sourceForm.mode === 'edit' && !document.getElementById('nc-password').value) {
-    setTestResult('enter the password to test, or Save directly to keep the stored one', '');
+  // 401. Ask for the real secret instead; saving without testing is fine.
+  var isOutline = document.getElementById('nc-type').value === 'outline';
+  var secretEmpty = isOutline
+    ? !document.getElementById('ol-api-token').value
+    : !document.getElementById('nc-password').value;
+  if (sourceForm.mode === 'edit' && secretEmpty) {
+    setTestResult('enter the ' + (isOutline ? 'API token' : 'password') + ' to test, or Save directly to keep the stored one', '');
     return;
   }
   var btn = document.getElementById('nc-test-btn');
