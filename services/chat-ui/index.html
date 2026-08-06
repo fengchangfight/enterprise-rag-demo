@@ -324,8 +324,12 @@ async function sendMessage() {
   document.getElementById('send-btn').disabled = true;
 
   try {
+    var streamHeaders = {'Content-Type':'application/json'};
+    if (state.authenticated && keycloak.token) {
+      streamHeaders['Authorization'] = 'Bearer ' + keycloak.token;
+    }
     var resp = await fetch(API + '/conversations/' + state.activeId + '/messages/stream', {
-      method: 'POST', headers: {'Content-Type':'application/json'},
+      method: 'POST', headers: streamHeaders,
       body: JSON.stringify({content: content})
     });
     var reader = resp.body.getReader();
