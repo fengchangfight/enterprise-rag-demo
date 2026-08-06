@@ -25,7 +25,14 @@
 - `services/portal/admin.html`：pipeline 下拉框去掉 `(vX)`；保存按钮改为 "Save"；保存/克隆/删除提示去掉版本相关文案；编辑器状态去掉 `pipelineVersion`。
 - `docs/02-data-model.md`：同步 schema 描述。
 
-下一步：build & restart 相关服务，跑 migration，验证编辑 pipeline 后 source 无需重新绑定。
+验证与部署：
+- `management-api` / `ingestion-api` 编译通过。
+- 停止 `management-api`、`ingestion-api`、4 个 ingestion workers、`query-api`，执行迁移脚本 `infrastructure/postgres/migrations/0001_drop_pipeline_version.sql`。
+- 迁移结果：保留 1 行/ pipeline，删除 6 条旧版本行；`data_sources.pipeline_id` 已重指向幸存行。
+- rebuild 并重启上述所有服务，health check 正常。
+- DB 确认：`pipeline_registry` 无 `version` 列，有 `(tenant_id, pipeline_name)` 唯一约束；`ingestion_jobs` 有 `pipeline_snapshot` 列；`query_log` 无 `pipeline_version` 列。
+
+提交：`dcf004b refactor(pipeline): remove pipeline_registry versioning, stable IDs + job-time snapshot`
 
 ---
 
