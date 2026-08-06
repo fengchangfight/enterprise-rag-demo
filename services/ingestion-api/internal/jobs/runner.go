@@ -82,19 +82,32 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 	log.Printf("job %s: starting (%s, source=%s)", job.ID, sourceType, sourceKey)
 
 	// Pipeline resolution priority:
-	//   1. data_sources.pipeline_id (instance override, stored in source_config snapshot)
-	//   2. source_type_pipelines (type default binding)
-	//   3. tenant default ingestion pipeline
+	//   1. job-time pipeline snapshot (taken at crawl creation)
+	//   2. data_sources.pipeline_id (instance override, stored in source_config snapshot)
+	//   3. source_type_pipelines (type default binding)
+	//   4. tenant default ingestion pipeline
 	// If none found, workers fall back to their own default.
 	var pipelineName string
+	var pipelineSnapshot map[string]any
 	resolution := ""
-	if idStr, _ := sourceConfig["pipeline_id"].(string); idStr != "" {
-		if id, err := uuid.Parse(idStr); err == nil {
-			if name, err := r.store.GetPipelineNameByID(ctx, id); err != nil {
-				log.Printf("job %s: instance pipeline lookup failed: %v", job.ID, err)
-			} else if name != "" {
-				pipelineName = name
-				resolution = "instance=" + name
+	if len(job.PipelineSnapshot) > 0 {
+		_ = json.Unmarshal(job.PipelineSnapshot, &pipelineSnapshot)
+		if n, _ := pipelineSnapshot["pipeline_name"].(string); n != "" {
+			pipelineName = n
+		} else {
+			pipelineName = "snapshot"
+		}
+		resolution = "snapshot=" + pipelineName
+	}
+	if pipelineName == "" {
+		if idStr, _ := sourceConfig["pipeline_id"].(string); idStr != "" {
+			if id, err := uuid.Parse(idStr); err == nil {
+				if name, err := r.store.GetPipelineNameByID(ctx, id); err != nil {
+					log.Printf("job %s: instance pipeline lookup failed: %v", job.ID, err)
+				} else if name != "" {
+					pipelineName = name
+					resolution = "instance=" + name
+				}
 			}
 		}
 	}
@@ -173,7 +186,7 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 				docCh = nil
 				continue
 			}
-			if err := r.processDocument(ctx, job, doc, pipelineName); err != nil {
+			if err := r.processDocument(ctx, job, doc, pipelineName, pipelineSnapshot); err != nil {
 				log.Printf("job %s: %v", job.ID, err)
 				if aerr := r.store.AppendJobError(ctx, job.ID, "", "publish", err.Error()); aerr != nil {
 					log.Printf("job %s: failed to append error: %v", job.ID, aerr)
@@ -208,8 +221,8 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 // processDocument uploads one raw document to MinIO and publishes its
 // envelope to raw.documents. pipelineName is optional: when non-empty it is
 // included in the payload so workers use that pipeline instead of the
-// tenant default.
-func (r *Runner) processDocument(ctx context.Context, job *models.IngestionJob, doc *models.RawDocument, pipelineName string) error {
+// tenant default. pipelineSnapshot is the job-time config snapshot.
+func (r *Runner) processDocument(ctx context.Context, job *models.IngestionJob, doc *models.RawDocument, pipelineName string, pipelineSnapshot map[string]any) error {
 	ref := doc.SourceRef
 
 	// Deterministic doc id: re-crawling the same file yields the same id,
@@ -267,6 +280,9 @@ func (r *Runner) processDocument(ctx context.Context, job *models.IngestionJob, 
 
 	if pipelineName != "" {
 		envelope["payload"].(map[string]any)["pipeline_name"] = pipelineName
+	}
+	if pipelineSnapshot != nil {
+		envelope["payload"].(map[string]any)["pipeline_snapshot"] = pipelineSnapshot
 	}
 
 	if err := r.producer.PublishRawDocument(ctx, envelope); err != nil {
@@ -350,6 +366,54 @@ func filterLimit(filter map[string]any) int {
 		return n
 	}
 	return 0
+}
+
+// ResolvePipelineSnapshot resolves the effective ingestion pipeline config for a
+// source using the same priority as the runner: instance pipeline_id, then
+// source-type binding, then tenant default. It returns nil when no pipeline is
+// found (workers will fall back to their own defaults).
+func ResolvePipelineSnapshot(ctx context.Context, st *store.Store, tenantID uuid.UUID, sourceType string, sourceConfig map[string]any) json.RawMessage {
+	var cfg json.RawMessage
+	var name string
+	if idStr, _ := sourceConfig["pipeline_id"].(string); idStr != "" {
+		if id, err := uuid.Parse(idStr); err == nil {
+			cfg, _ = st.GetPipelineConfigByID(ctx, id)
+			if cfg != nil {
+				if n, _ := st.GetPipelineNameByID(ctx, id); n != "" {
+					name = n
+				}
+			}
+		}
+	}
+	if cfg == nil && sourceType != "" {
+		if bound, err := st.GetTypeBinding(ctx, tenantID, sourceType); err == nil && bound != "" {
+			cfg, _ = st.GetPipelineConfigByName(ctx, tenantID, bound)
+			if cfg != nil {
+				name = bound
+			}
+		}
+	}
+	if cfg == nil {
+		if def, err := st.GetDefaultIngestionPipeline(ctx, tenantID); err == nil && def != "" {
+			cfg, _ = st.GetPipelineConfigByName(ctx, tenantID, def)
+			if cfg != nil {
+				name = def
+			}
+		}
+	}
+	if cfg == nil {
+		return nil
+	}
+	var m map[string]any
+	_ = json.Unmarshal(cfg, &m)
+	if m == nil {
+		m = map[string]any{}
+	}
+	if name != "" {
+		m["pipeline_name"] = name
+	}
+	out, _ := json.Marshal(m)
+	return out
 }
 
 // SourceConfigSnapshot builds the source_config snapshot stored on the job:

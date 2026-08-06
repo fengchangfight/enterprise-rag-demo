@@ -324,7 +324,6 @@ let editors = {
   ingestion: {
     pipelineId: null,
     pipelineName: null,
-    pipelineVersion: null,
     config: null,
     selectedNode: null,
     dirty: false,
@@ -334,7 +333,6 @@ let editors = {
   query: {
     pipelineId: null,
     pipelineName: null,
-    pipelineVersion: null,
     config: null,
     selectedNode: null,
     dirty: false,
@@ -948,8 +946,7 @@ async function loadPipelines(type) {
     else state.queryPipelines = data.items || [];
   } catch (e) { showError(e.message); }
   renderNcPipelineOptions();
-  // keep the editor on the same pipeline if it still exists (id may change
-  // after a version bump, so fall back to matching by name)
+  // keep the editor on the same pipeline if it still exists (ids are stable)
   var ed = editor(type);
   var cur = null;
   if (ed.pipelineId) cur = findPipeline(type, ed.pipelineId);
@@ -982,7 +979,6 @@ function initEditor(type, p) {
   var ed = editor(type);
   ed.pipelineId = p ? p.id : null;
   ed.pipelineName = p ? p.pipeline_name : null;
-  ed.pipelineVersion = p ? p.version : null;
   ed.config = p ? JSON.parse(JSON.stringify(p.pipeline_config || {})) : null;
   ed.dirty = false;
   ed.clientErrors = {};
@@ -1023,7 +1019,7 @@ function toolbarHtml(type) {
   var html = '<div class="toolbar"><select id="' + type + '-pipeline-select" onchange="onPipelineSelect(\'' + type + '\')">';
   list.forEach(function(p) {
     html += '<option value="' + esc(p.id) + '"' + (p.id === ed.pipelineId ? ' selected' : '') + '>' +
-      esc(p.pipeline_name) + ' (v' + esc(p.version) + ')' + (p.is_default ? ' ★ default' : '') + '</option>';
+      esc(p.pipeline_name) + (p.is_default ? ' ★ default' : '') + '</option>';
   });
   html += '</select><button class="btn secondary sm" onclick="refreshPipelines(\'' + type + '\')">Refresh</button>';
   html += '<button class="btn secondary sm" onclick="setDefaultPipeline(\'' + type + '\')">Set as ' + esc(type) + ' default</button>';
@@ -1034,7 +1030,7 @@ function toolbarHtml(type) {
 function actionBarHtml(type) {
   var ed = editor(type);
   var html = '<div class="toolbar" style="margin-top:14px">';
-  html += '<button class="btn" id="' + type + '-pipe-save-btn" onclick="savePipelineEditor(\'' + type + '\')"' + (hasClientErrors(type) ? ' disabled' : '') + '>Save as new version</button>';
+  html += '<button class="btn" id="' + type + '-pipe-save-btn" onclick="savePipelineEditor(\'' + type + '\')"' + (hasClientErrors(type) ? ' disabled' : '') + '>Save</button>';
   html += '<button class="btn secondary" onclick="newPipeline(\'' + type + '\')">New pipeline</button>';
   html += '<button class="btn secondary" onclick="clonePipeline(\'' + type + '\', false)">Clone as new pipeline</button>';
   html += '<button class="btn danger" onclick="deletePipeline(\'' + type + '\')">Delete pipeline</button>';
@@ -1503,11 +1499,10 @@ async function savePipelineEditor(type) {
     return;
   }
   try {
-    var resp = await api('PUT', '/pipelines/' + encodeURIComponent(ed.pipelineId), { pipeline_config: ed.config });
-    var v = resp && resp.version != null ? resp.version : (ed.pipelineVersion != null ? ed.pipelineVersion + 1 : '?');
+    await api('PUT', '/pipelines/' + encodeURIComponent(ed.pipelineId), { pipeline_config: ed.config });
     ed.dirty = false;
     await loadPipelines(type);
-    setNotice(type, 'saved as v' + v);
+    setNotice(type, 'saved');
   } catch (e) {
     if (e.status === 422 && e.body && e.body.field_errors) applyServerErrors(type, e.body);
     else showError(e.message);
@@ -1524,7 +1519,7 @@ async function clonePipeline(type, bind) {
       tenant_id: state.tenantId,
       pipeline_name: name,
       pipeline_type: type,
-      description: 'Cloned from ' + ed.pipelineName + ' v' + ed.pipelineVersion,
+      description: 'Cloned from ' + ed.pipelineName,
       pipeline_config: ed.config
     });
   } catch (e) {
@@ -1570,7 +1565,7 @@ async function newPipeline(type) {
 async function deletePipeline(type) {
   var ed = editor(type);
   if (!ed.pipelineId) return;
-  if (!confirm('Delete pipeline "' + (ed.pipelineName || '') + '" and all its versions? This cannot be undone.')) return;
+  if (!confirm('Delete pipeline "' + (ed.pipelineName || '') + '"? This cannot be undone.')) return;
   try {
     await api('DELETE', '/pipelines/' + encodeURIComponent(ed.pipelineId));
   } catch (e) {

@@ -408,21 +408,24 @@ func (h *Handler) TriggerIngestion(c *gin.Context) {
 		sourceKey = "inline:" + req.TenantID.String() + ":" + req.SourceType
 	}
 
+	// Resolve the effective pipeline config at job creation time so the job
+	// remains reproducible even if the pipeline is edited later.
+	var cfgMap map[string]any
+	_ = json.Unmarshal(sourceConfig, &cfgMap)
+	pipelineSnapshot := jobs.ResolvePipelineSnapshot(ctx, h.store, req.TenantID, sourceType, cfgMap)
+
 	if _, err := h.factory.Create(sourceType); err != nil {
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error()})
 		return
 	}
 
-	job, err := h.store.CreateJob(ctx, req.TenantID, sourceType, sourceConfig, authUsername(c))
+	job, err := h.store.CreateJob(ctx, req.TenantID, sourceType, sourceConfig, pipelineSnapshot, authUsername(c))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	cfg := map[string]any{}
-	_ = json.Unmarshal(sourceConfig, &cfg)
-
-	if err := h.runner.Trigger(ctx, job, sourceType, cfg, sourceKey, req.Mode, req.Filter); err != nil {
+	if err := h.runner.Trigger(ctx, job, sourceType, cfgMap, sourceKey, req.Mode, req.Filter); err != nil {
 		if errors.Is(err, jobs.ErrSourceBusy) {
 			// The job row was already inserted; cancel it so it does not stay queued forever.
 			_ = h.store.UpdateJobStatus(ctx, job.ID, "cancelled")

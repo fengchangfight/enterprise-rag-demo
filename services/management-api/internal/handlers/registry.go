@@ -285,7 +285,6 @@ type pipelineItem struct {
 	PipelineType   string          `json:"pipeline_type"`
 	Description    *string         `json:"description"`
 	PipelineConfig json.RawMessage `json:"pipeline_config"`
-	Version        int             `json:"version"`
 	IsDefault      bool            `json:"is_default"`
 	IsActive       bool            `json:"is_active"`
 	CreatedAt      time.Time       `json:"created_at"`
@@ -293,12 +292,12 @@ type pipelineItem struct {
 }
 
 const pipelineColumns = `id, tenant_id, pipeline_name, pipeline_type, description, pipeline_config,
-	version, is_default, is_active, created_at, updated_at`
+	is_default, is_active, created_at, updated_at`
 
 func scanPipeline(row pgx.Row) (pipelineItem, error) {
 	var p pipelineItem
 	err := row.Scan(&p.ID, &p.TenantID, &p.PipelineName, &p.PipelineType, &p.Description,
-		&p.PipelineConfig, &p.Version, &p.IsDefault, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
+		&p.PipelineConfig, &p.IsDefault, &p.IsActive, &p.CreatedAt, &p.UpdatedAt)
 	return p, err
 }
 
@@ -315,16 +314,14 @@ func (h *Handler) ListPipelines(c *gin.Context) {
 		return
 	}
 
-	// Only the latest version of each pipeline_name, optionally filtered by type.
-	query := `SELECT DISTINCT ON (pipeline_name) ` + pipelineColumns + `
-		 FROM pipeline_registry
+	query := `SELECT ` + pipelineColumns + ` FROM pipeline_registry
 		 WHERE tenant_id = $1 AND is_active`
 	args := []any{tenantID}
 	if pipeType != "" {
 		query += ` AND pipeline_type = $2`
 		args = append(args, pipeType)
 	}
-	query += ` ORDER BY pipeline_name, version DESC`
+	query += ` ORDER BY pipeline_name`
 
 	rows, err := h.st.Pool.Query(c.Request.Context(), query, args...)
 	if err != nil {
@@ -402,8 +399,8 @@ func (h *Handler) CreatePipeline(c *gin.Context) {
 	}
 
 	p, err := scanPipeline(tx.QueryRow(ctx,
-		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
-		 VALUES ($1, $2, $3, $4, $5, 1, $6)
+		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, is_default)
+		 VALUES ($1, $2, $3, $4, $5, $6)
 		 RETURNING `+pipelineColumns,
 		req.TenantID, req.PipelineName, req.PipelineType, req.Description, req.PipelineConfig, req.IsDefault))
 	if isUniqueViolation(err) {
@@ -444,8 +441,8 @@ func (h *Handler) GetPipeline(c *gin.Context) {
 	c.JSON(http.StatusOK, p)
 }
 
-// UpdatePipeline is versioned: the old row is left untouched and a new row
-// with version+1 is inserted for the same tenant_id + pipeline_name.
+// UpdatePipeline edits the existing pipeline row in place, keeping its id
+// stable so that data_sources bound to it do not need to be re-bound.
 func (h *Handler) UpdatePipeline(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -504,13 +501,11 @@ func (h *Handler) UpdatePipeline(c *gin.Context) {
 	}
 
 	p, err := scanPipeline(tx.QueryRow(ctx,
-		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
-		 VALUES ($1, $2, $3, $4, $5,
-			(SELECT COALESCE(MAX(version), 0) + 1 FROM pipeline_registry
-			 WHERE tenant_id = $1 AND pipeline_name = $2::varchar),
-			$6)
+		`UPDATE pipeline_registry
+		 SET description = $2, pipeline_config = $3, updated_at = now()
+		 WHERE id = $1
 		 RETURNING `+pipelineColumns,
-		old.TenantID, old.PipelineName, old.PipelineType, description, config, old.IsDefault))
+		id, description, config))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
@@ -524,8 +519,8 @@ func (h *Handler) UpdatePipeline(c *gin.Context) {
 	c.JSON(http.StatusOK, p)
 }
 
-// DeletePipeline soft-deletes a pipeline (all versions) and clears any
-// references from source-type bindings and data_sources.
+// DeletePipeline soft-deletes the pipeline and clears any references from
+// source-type bindings and data_sources.
 func (h *Handler) DeletePipeline(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -563,17 +558,15 @@ func (h *Handler) DeletePipeline(c *gin.Context) {
 		return
 	}
 
-	// Clear per-source overrides pointing to any version of this pipeline.
+	// Clear per-source override pointing to this pipeline.
 	if _, err := tx.Exec(ctx,
 		`UPDATE data_sources SET pipeline_id = NULL
-		 WHERE tenant_id = $1 AND pipeline_id IN (
-			SELECT id FROM pipeline_registry WHERE tenant_id = $1 AND pipeline_name = $2
-		 )`, tenantID, pipeName); err != nil {
+		 WHERE tenant_id = $1 AND pipeline_id = $2`, tenantID, id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	// Remove source-type default bindings pointing to this pipeline name.
+	// Remove source-type default binding pointing to this pipeline name.
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM source_type_pipelines
 		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, pipeName); err != nil {
@@ -581,10 +574,10 @@ func (h *Handler) DeletePipeline(c *gin.Context) {
 		return
 	}
 
-	// Soft-delete all versions.
+	// Soft-delete the pipeline row.
 	if _, err := tx.Exec(ctx,
 		`UPDATE pipeline_registry SET is_active = false, updated_at = now()
-		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, pipeName); err != nil {
+		 WHERE id = $1`, id); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -602,9 +595,8 @@ func (h *Handler) DeletePipeline(c *gin.Context) {
 	})
 }
 
-// RenamePipeline creates a new pipeline under a new name, migrates any
-// source-type bindings and per-source overrides, and soft-deletes the old
-// pipeline. This is the supported way to change a pipeline_name.
+// RenamePipeline updates the pipeline_name on the existing row. Because ids
+// are stable, per-source overrides do not need to be migrated.
 func (h *Handler) RenamePipeline(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -667,59 +659,22 @@ func (h *Handler) RenamePipeline(c *gin.Context) {
 		return
 	}
 
-	// Remove any inactive rows that already use the new name so the unique
-	// (tenant_id, pipeline_name, version) constraint is not violated.
-	if _, err := tx.Exec(ctx,
-		`DELETE FROM pipeline_registry
-		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, newName); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// If the old pipeline was default, clear default for its type so the new
-	// pipeline can become the default.
-	if isDefault {
-		if _, err := tx.Exec(ctx,
-			`UPDATE pipeline_registry SET is_default = false, updated_at = now()
-			 WHERE tenant_id = $1 AND is_default AND pipeline_type = $2`, tenantID, pipeType); err != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-			return
-		}
-	}
-
-	// Create the new pipeline (version 1).
-	newPipeline, err := scanPipeline(tx.QueryRow(ctx,
-		`INSERT INTO pipeline_registry (tenant_id, pipeline_name, pipeline_type, description, pipeline_config, version, is_default)
-		 VALUES ($1, $2, $3, $4, $5, 1, $6)
+	// Update the pipeline name in place.
+	renamed, err := scanPipeline(tx.QueryRow(ctx,
+		`UPDATE pipeline_registry
+		 SET pipeline_name = $2, updated_at = now()
+		 WHERE id = $1
 		 RETURNING `+pipelineColumns,
-		tenantID, newName, pipeType, oldDesc, oldConfig, isDefault))
+		id, newName))
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
 
-	// Migrate source-type bindings.
+	// Migrate source-type bindings to the new name.
 	if _, err := tx.Exec(ctx,
 		`UPDATE source_type_pipelines SET pipeline_name = $3
 		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, oldName, newName); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// Migrate per-source overrides to the new pipeline id.
-	if _, err := tx.Exec(ctx,
-		`UPDATE data_sources SET pipeline_id = $3
-		 WHERE tenant_id = $1 AND pipeline_id IN (
-			SELECT id FROM pipeline_registry WHERE tenant_id = $1 AND pipeline_name = $2
-		 )`, tenantID, oldName, newPipeline.ID); err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-
-	// Soft-delete the old pipeline (all versions).
-	if _, err := tx.Exec(ctx,
-		`UPDATE pipeline_registry SET is_active = false, updated_at = now()
-		 WHERE tenant_id = $1 AND pipeline_name = $2`, tenantID, oldName); err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 		return
 	}
@@ -730,11 +685,11 @@ func (h *Handler) RenamePipeline(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"old_name":     oldName,
-		"new_name":     newPipeline.PipelineName,
-		"pipeline_id":  newPipeline.ID,
+		"old_name":      oldName,
+		"new_name":      renamed.PipelineName,
+		"pipeline_id":   renamed.ID,
 		"pipeline_type": pipeType,
-		"renamed":      true,
+		"renamed":       true,
 	})
 }
 

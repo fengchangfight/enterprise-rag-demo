@@ -1,5 +1,34 @@
 # Checkpoint Summary — 2026-08-06
 
+## 重构：移除 pipeline_registry 版本化，改为 stable ID + crawl-time snapshot
+
+用户反馈：编辑 pipeline 后点 "Save as new version" 会生成新版本行，导致已绑定该 pipeline 的 data_sources 仍指向旧版本 ID，必须手动重新绑定，这不符合直觉。
+
+改造方案：
+- `pipeline_registry` 改为 `(tenant_id, pipeline_name)` 唯一，一行对应一个 pipeline。
+- `UpdatePipeline` 改为 `UPDATE` 原行，ID 保持不变；所有绑定到该 pipeline 的 data source 自动使用新版本。
+- 可复现性/审计不再靠保留多份 pipeline 行，而是在每次创建 crawl job 时把解析后的完整 `pipeline_config` 快照写入 `ingestion_jobs.pipeline_snapshot`。
+- 下游 worker（normalizer / chunker / embedder）优先使用 Kafka 消息里的 `pipeline_snapshot`；没有 snapshot 的 legacy job 仍按原逻辑回查 registry。
+
+涉及文件：
+- `infrastructure/postgres/init/002-schema.sql`：去掉 `pipeline_registry.version`，`UNIQUE` 改为 `(tenant_id, pipeline_name)`，`ingestion_jobs` 新增 `pipeline_snapshot JSONB`，`query_log` 去掉 `pipeline_version`。
+- `infrastructure/postgres/init/003-seed.sql`：所有 `pipeline_registry` 插入去掉 `version`。
+- `infrastructure/postgres/migrations/0001_drop_pipeline_version.sql`：给已有数据库迁移用（去重、保留最新版本、重指 `data_sources.pipeline_id`、删列、加列）。
+- `services/management-api/internal/handlers/registry.go`：`pipelineItem` 去掉 `version`；`UpdatePipeline` 改 `UPDATE`；`DeletePipeline` / `RenamePipeline` 简化为单行操作；`ListPipelines` 去掉 `DISTINCT ON`。
+- `services/management-api/internal/store/registry.go`：`PipelineTypeByName` 去掉 `ORDER BY version`。
+- `services/ingestion-api/internal/store/store.go`：默认 pipeline 查找去掉 `ORDER BY version`；新增 `GetPipelineConfigByID` / `GetPipelineConfigByName`；`CreateJob` / `GetJob` / `FindActiveJobForSource` / `ListJobs` / `scanJob` 增加 `pipeline_snapshot`。
+- `services/ingestion-api/internal/models/models.go`：`IngestionJob` 增加 `PipelineSnapshot`。
+- `services/ingestion-api/internal/jobs/runner.go`：新增 `ResolvePipelineSnapshot`；`run` 优先使用 `job.PipelineSnapshot` 并写入 Kafka envelope。
+- `services/ingestion-api/internal/handlers/handlers.go`：`TriggerIngestion` 在创建 job 前解析 snapshot 并传入 `CreateJob`。
+- `services/ingestion-workers/app/pipeline_config.py`：`get_ingestion_config` 支持 `pipeline_snapshot` 参数；去掉 DB 查询里的 `ORDER BY version DESC LIMIT 1`。
+- `services/ingestion-workers/app/normalizer_worker.py`、`chunker_worker.py`、`embedding_worker.py`：读取并转发 `pipeline_snapshot`。
+- `services/portal/admin.html`：pipeline 下拉框去掉 `(vX)`；保存按钮改为 "Save"；保存/克隆/删除提示去掉版本相关文案；编辑器状态去掉 `pipelineVersion`。
+- `docs/02-data-model.md`：同步 schema 描述。
+
+下一步：build & restart 相关服务，跑 migration，验证编辑 pipeline 后 source 无需重新绑定。
+
+---
+
 ## 修复 Outline source 编辑保存 500 错误
 
 问题：在 admin portal 编辑 Outline Wiki source 后点 **Save changes**，收到：

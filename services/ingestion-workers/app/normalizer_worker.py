@@ -252,6 +252,7 @@ async def main():
             doc_id = payload.get("doc_id", str(uuid.uuid4()))
             tenant_id = payload.get("tenant_id")
             pipeline_name = payload.get("pipeline_name")
+            pipeline_snapshot = payload.get("pipeline_snapshot")
             source_type = payload.get("source_type", "unknown")
             content_type = payload.get("content_type", "text/plain")
 
@@ -266,7 +267,7 @@ async def main():
                 else:
                     content_raw = payload.get("content_raw_base64", payload.get("content_raw", ""))
 
-                config = await get_ingestion_config(pg, tenant_id, pipeline_name)
+                config = await get_ingestion_config(pg, tenant_id, pipeline_name, pipeline_snapshot)
                 redaction = config["redaction"]
 
                 # ── Parse ──
@@ -348,6 +349,8 @@ async def main():
             }
             if pipeline_name:
                 normalized["payload"]["pipeline_name"] = pipeline_name
+            if pipeline_snapshot:
+                normalized["payload"]["pipeline_snapshot"] = pipeline_snapshot
 
             await producer.send_and_wait(OUTPUT_TOPIC, normalized)
             logger.info("Published normalized ref doc_id=%s (message ~%d bytes)", doc_id, len(json.dumps(normalized)))

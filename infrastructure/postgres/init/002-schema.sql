@@ -110,8 +110,9 @@ CREATE TABLE IF NOT EXISTS ingestion_jobs (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id       UUID NOT NULL REFERENCES tenants(id),
     source_type     VARCHAR(32) NOT NULL,
-    source_config   JSONB NOT NULL,
-    status          VARCHAR(32) DEFAULT 'queued',
+    source_config     JSONB NOT NULL,
+    pipeline_snapshot JSONB,
+    status            VARCHAR(32) DEFAULT 'queued',
     total_docs      INTEGER DEFAULT 0,
     processed_docs  INTEGER DEFAULT 0,
     failed_docs     INTEGER DEFAULT 0,
@@ -189,12 +190,11 @@ CREATE TABLE IF NOT EXISTS pipeline_registry (
     pipeline_type   VARCHAR(32) NOT NULL DEFAULT 'ingestion',
     description     TEXT,
     pipeline_config JSONB NOT NULL,
-    version         INTEGER DEFAULT 1,
     is_default      BOOLEAN DEFAULT false,
     is_active       BOOLEAN DEFAULT true,
     created_at      TIMESTAMPTZ DEFAULT now(),
     updated_at      TIMESTAMPTZ DEFAULT now(),
-    UNIQUE(tenant_id, pipeline_name, version),
+    UNIQUE(tenant_id, pipeline_name),
     CONSTRAINT chk_pipeline_type CHECK (pipeline_type IN ('ingestion', 'query'))
 );
 
@@ -230,7 +230,6 @@ CREATE TABLE IF NOT EXISTS query_log (
     query_text      TEXT NOT NULL,
     rewritten_query TEXT,
     pipeline_id     UUID,
-    pipeline_version INTEGER,
     retrieved_chunks JSONB,
     reranked_chunks  JSONB,
     final_context   TEXT,

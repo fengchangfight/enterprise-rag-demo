@@ -51,14 +51,13 @@ func (s *Store) ListBindings(ctx context.Context, tenantID string) ([]Binding, e
 	return items, rows.Err()
 }
 
-// PipelineTypeByName returns the pipeline_type of the latest active version of
-// a pipeline, or "" if none exists.
+// PipelineTypeByName returns the pipeline_type of an active pipeline, or ""
+// if none exists.
 func (s *Store) PipelineTypeByName(ctx context.Context, tenantID, pipelineName string) (string, error) {
 	var pt string
 	err := s.Pool.QueryRow(ctx,
 		`SELECT pipeline_type FROM pipeline_registry
-		 WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active
-		 ORDER BY version DESC LIMIT 1`,
+		 WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active`,
 		tenantID, pipelineName).Scan(&pt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil

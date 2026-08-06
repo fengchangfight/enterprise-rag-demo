@@ -275,8 +275,9 @@ async def main():
         doc_id = payload.get("doc_id", str(uuid.uuid4()))
         tenant_id = payload.get("tenant_id") or event.get("tenant_id")
         pipeline_name = payload.get("pipeline_name") or event.get("pipeline_name")
+        pipeline_snapshot = payload.get("pipeline_snapshot") or event.get("pipeline_snapshot")
 
-        config = await get_ingestion_config(pg, tenant_id, pipeline_name)
+        config = await get_ingestion_config(pg, tenant_id, pipeline_name, pipeline_snapshot)
         chunk_size_chars = int(config["chunking"]["chunk_size_chars"])
         chunk_overlap_chars = int(config["chunking"]["chunk_overlap_chars"])
 
@@ -430,6 +431,8 @@ async def main():
         }
         if pipeline_name:
             chunked_event["pipeline_name"] = pipeline_name
+        if pipeline_snapshot:
+            chunked_event["pipeline_snapshot"] = pipeline_snapshot
 
         await producer.send_and_wait(OUTPUT_TOPIC, chunked_event)
         logger.info("Published chunking complete for doc_id=%s (%d chunks)",

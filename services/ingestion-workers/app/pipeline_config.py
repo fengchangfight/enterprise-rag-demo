@@ -57,22 +57,53 @@ def _apply_env_overrides(config: dict) -> dict:
     return config
 
 
-async def get_ingestion_config(pg, tenant_id, pipeline_name: str | None = None) -> dict:
+def _merge_ingestion_config(config: dict, pipeline_config: dict | None) -> dict:
+    """Merge a stored pipeline_config (or snapshot) over config."""
+    if not pipeline_config:
+        return config
+    stored = pipeline_config.get("ingestion") or {}
+    if isinstance(pipeline_config.get("vector_space"), str):
+        config["vector_space"] = pipeline_config["vector_space"]
+    if isinstance(stored.get("vector_space"), str):
+        config["vector_space"] = stored["vector_space"]
+    for section in ("chunking", "embedding", "redaction"):
+        if isinstance(stored.get(section), dict):
+            config[section].update(stored[section])
+    return config
+
+
+async def get_ingestion_config(
+    pg,
+    tenant_id,
+    pipeline_name: str | None = None,
+    pipeline_snapshot: dict | None = None,
+) -> dict:
     """Return the ingestion config for a tenant, merged over defaults.
 
-    When pipeline_name is given, the named pipeline's config is used;
-    if it is not found, a warning is logged and the tenant's default
-    pipeline is used instead. Falls back to DEFAULT_INGESTION_CONFIG
-    when no pipeline is registered or fields are missing.
-    Cached for CACHE_TTL_SECONDS.
+    If pipeline_snapshot is provided it is used as-is (job-time snapshot).
+    Otherwise, when pipeline_name is given, the named pipeline's config is
+    loaded from the registry; if it is not found, a warning is logged and the
+    tenant's default pipeline is used instead. Falls back to
+    DEFAULT_INGESTION_CONFIG when no pipeline is registered or fields are
+    missing. Cached for CACHE_TTL_SECONDS.
     """
-    key = (str(tenant_id) if tenant_id else "_default", pipeline_name or "")
+    cache_name = pipeline_name or ""
+    if pipeline_snapshot is not None:
+        cache_name = "snapshot:" + (pipeline_snapshot.get("pipeline_name") or cache_name)
+
+    key = (str(tenant_id) if tenant_id else "_default", cache_name)
     now = time.monotonic()
     cached = _cache.get(key)
     if cached and now - cached[0] < CACHE_TTL_SECONDS:
         return cached[1]
 
     config = copy.deepcopy(DEFAULT_INGESTION_CONFIG)
+
+    if pipeline_snapshot is not None:
+        config = _merge_ingestion_config(config, pipeline_snapshot)
+        config = _apply_env_overrides(config)
+        _cache[key] = (now, config)
+        return config
 
     try:
         tenant_uuid = uuid.UUID(str(tenant_id)) if tenant_id else None
@@ -85,8 +116,7 @@ async def get_ingestion_config(pg, tenant_id, pipeline_name: str | None = None) 
             if pipeline_name:
                 row = await pg.fetchrow(
                     """SELECT pipeline_config FROM pipeline_registry
-                       WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active = true
-                       ORDER BY version DESC LIMIT 1""",
+                       WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active = true""",
                     tenant_uuid, pipeline_name,
                 )
                 if row is None:
@@ -97,19 +127,13 @@ async def get_ingestion_config(pg, tenant_id, pipeline_name: str | None = None) 
             if row is None:
                 row = await pg.fetchrow(
                     """SELECT pipeline_config FROM pipeline_registry
-                       WHERE tenant_id = $1 AND is_default = true AND is_active = true
-                       ORDER BY version DESC LIMIT 1""",
+                       WHERE tenant_id = $1 AND is_default = true AND is_active = true""",
                     tenant_uuid,
                 )
             pipeline_config = row["pipeline_config"] if row else None
             if isinstance(pipeline_config, str):
                 pipeline_config = json.loads(pipeline_config)
-            stored = (pipeline_config or {}).get("ingestion") or {}
-            if isinstance(stored.get("vector_space"), str):
-                config["vector_space"] = stored["vector_space"]
-            for section in ("chunking", "embedding", "redaction"):
-                if isinstance(stored.get(section), dict):
-                    config[section].update(stored[section])
+            config = _merge_ingestion_config(config, pipeline_config)
         except Exception as e:
             logger.warning("Failed to load pipeline config for tenant=%s pipeline=%r, using defaults: %s", tenant_id, pipeline_name, e)
 

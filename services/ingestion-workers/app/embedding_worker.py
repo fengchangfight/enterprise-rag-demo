@@ -115,8 +115,9 @@ async def main():
             tenant_id = event.get("tenant_id")
             ingestion_job_id = event.get("ingestion_job_id")
             pipeline_name = event.get("pipeline_name") or event.get("payload", {}).get("pipeline_name")
+            pipeline_snapshot = event.get("pipeline_snapshot") or event.get("payload", {}).get("pipeline_snapshot")
 
-            config = await get_ingestion_config(pg, tenant_id, pipeline_name)
+            config = await get_ingestion_config(pg, tenant_id, pipeline_name, pipeline_snapshot)
             batch_size = int(config["embedding"]["batch_size"])
             embedding_model = config["embedding"]["model"]
             vector_space = config.get("vector_space") or "general"
@@ -218,6 +219,8 @@ async def main():
             }
             if pipeline_name:
                 embedded_event["pipeline_name"] = pipeline_name
+            if pipeline_snapshot:
+                embedded_event["pipeline_snapshot"] = pipeline_snapshot
             await producer.send_and_wait(OUTPUT_TOPIC, embedded_event)
             logger.info(
                 "Wrote %d new + %d reused embeddings to PG, published embedded event for doc_id=%s",

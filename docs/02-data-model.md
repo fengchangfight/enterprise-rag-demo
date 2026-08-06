@@ -178,11 +178,12 @@ CREATE INDEX idx_chunks_acl_tags ON chunks USING GIN(acl_tags);
 
 ```sql
 CREATE TABLE ingestion_jobs (
-    id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    tenant_id       UUID NOT NULL REFERENCES tenants(id),
-    source_type     VARCHAR(32) NOT NULL,
-    source_config   JSONB NOT NULL,        -- connector-specific config
-    status          VARCHAR(32) DEFAULT 'queued',
+    id                UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    tenant_id         UUID NOT NULL REFERENCES tenants(id),
+    source_type       VARCHAR(32) NOT NULL,
+    source_config     JSONB NOT NULL,        -- connector-specific config
+    pipeline_snapshot JSONB,                 -- resolved pipeline config at crawl time
+    status            VARCHAR(32) DEFAULT 'queued',
     total_docs      INTEGER DEFAULT 0,
     processed_docs  INTEGER DEFAULT 0,
     failed_docs     INTEGER DEFAULT 0,
@@ -242,6 +243,7 @@ CREATE TABLE pipeline_registry (
     id              UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     tenant_id       UUID NOT NULL REFERENCES tenants(id),
     pipeline_name   VARCHAR(128) NOT NULL,
+    pipeline_type   VARCHAR(32) NOT NULL DEFAULT 'ingestion',  -- 'ingestion' | 'query'
     description     TEXT,
     pipeline_config JSONB NOT NULL,         -- full pipeline definition
     -- Example config:
@@ -251,14 +253,15 @@ CREATE TABLE pipeline_registry (
     --   "reranker": {"model": "ms-marco-MiniLM-L-6-v2", "top_k": 5},
     --   "generator": {"model": "deepseek-r1:8b", "prompt_id": "uuid", "temperature": 0.3}
     -- }
-    version         INTEGER DEFAULT 1,
     is_default      BOOLEAN DEFAULT false,
     is_active       BOOLEAN DEFAULT true,
     created_at      TIMESTAMPTZ DEFAULT now(),
     updated_at      TIMESTAMPTZ DEFAULT now(),
-    UNIQUE(tenant_id, pipeline_name, version)
+    UNIQUE(tenant_id, pipeline_name)
 );
 ```
+
+Pipelines are single-row-per-name: editing a pipeline updates the row in place, so data sources bound to it keep the same `pipeline_id`. Reproducibility is achieved by snapshotting the resolved pipeline config on each `ingestion_jobs` row at crawl time.
 
 ### 2.4 Audit & Observability
 
@@ -299,7 +302,6 @@ CREATE TABLE query_log (
     query_text      TEXT NOT NULL,
     rewritten_query TEXT,
     pipeline_id     UUID,
-    pipeline_version INTEGER,
     retrieved_chunks JSONB,                 -- [{chunk_id, score, source}]
     reranked_chunks  JSONB,
     final_context   TEXT,                   -- concatenated context sent to LLM

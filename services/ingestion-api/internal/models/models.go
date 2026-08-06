@@ -77,12 +77,13 @@ type IngestionJob struct {
 	Status        string          `json:"status"`
 	TotalDocs     int             `json:"total_docs"`
 	ProcessedDocs int             `json:"processed_docs"`
-	FailedDocs    int             `json:"failed_docs"`
-	StartedAt     *time.Time      `json:"started_at,omitempty"`
-	CompletedAt   *time.Time      `json:"completed_at,omitempty"`
-	ErrorLog      json.RawMessage `json:"error_log"`
-	CreatedBy     *string         `json:"created_by"`
-	CreatedAt     time.Time       `json:"created_at"`
+	FailedDocs       int             `json:"failed_docs"`
+	StartedAt        *time.Time      `json:"started_at,omitempty"`
+	CompletedAt      *time.Time      `json:"completed_at,omitempty"`
+	ErrorLog         json.RawMessage `json:"error_log"`
+	PipelineSnapshot json.RawMessage `json:"pipeline_snapshot,omitempty"`
+	CreatedBy        *string         `json:"created_by"`
+	CreatedAt        time.Time       `json:"created_at"`
 }
 
 // Document is a row of the documents table (without content_text).

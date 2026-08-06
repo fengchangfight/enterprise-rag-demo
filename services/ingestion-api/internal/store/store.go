@@ -97,7 +97,7 @@ func (s *Store) ListDataSources(ctx context.Context, tenantID uuid.UUID) ([]mode
 		LEFT JOIN LATERAL (
 		    SELECT pipeline_name FROM pipeline_registry
 		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
-		    ORDER BY version DESC LIMIT 1
+		    LIMIT 1
 		) dp ON true
 		WHERE ds.tenant_id = $1
 		ORDER BY ds.created_at DESC`, tenantID)
@@ -130,7 +130,7 @@ func (s *Store) GetDataSource(ctx context.Context, id uuid.UUID) (*models.DataSo
 		LEFT JOIN LATERAL (
 		    SELECT pipeline_name FROM pipeline_registry
 		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
-		    ORDER BY version DESC LIMIT 1
+		    LIMIT 1
 		) dp ON true
 		WHERE ds.id = $1`, id)
 	ds, err := scanDataSource(row)
@@ -157,7 +157,7 @@ func (s *Store) GetDataSourceByName(ctx context.Context, tenantID uuid.UUID, sou
 		LEFT JOIN LATERAL (
 		    SELECT pipeline_name FROM pipeline_registry
 		    WHERE tenant_id = ds.tenant_id AND pipeline_type = 'ingestion' AND is_default AND is_active
-		    ORDER BY version DESC LIMIT 1
+		    LIMIT 1
 		) dp ON true
 		WHERE ds.tenant_id = $1 AND ds.source_type = $2 AND ds.name = $3`, tenantID, sourceType, name)
 	ds, err := scanDataSource(row)
@@ -257,6 +257,36 @@ func (s *Store) GetPipelineNameByID(ctx context.Context, id uuid.UUID) (string, 
 	return name, nil
 }
 
+// GetPipelineConfigByID returns the pipeline_config of an active pipeline by id.
+func (s *Store) GetPipelineConfigByID(ctx context.Context, id uuid.UUID) (json.RawMessage, error) {
+	var cfg json.RawMessage
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline_config FROM pipeline_registry
+		WHERE id = $1 AND is_active`, id).Scan(&cfg)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("getting pipeline config by id: %w", err)
+	}
+	return cfg, nil
+}
+
+// GetPipelineConfigByName returns the pipeline_config of an active pipeline by name.
+func (s *Store) GetPipelineConfigByName(ctx context.Context, tenantID uuid.UUID, name string) (json.RawMessage, error) {
+	var cfg json.RawMessage
+	err := s.pool.QueryRow(ctx, `
+		SELECT pipeline_config FROM pipeline_registry
+		WHERE tenant_id = $1 AND pipeline_name = $2 AND is_active`, tenantID, name).Scan(&cfg)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("getting pipeline config by name: %w", err)
+	}
+	return cfg, nil
+}
+
 // GetDefaultIngestionPipeline returns the name of the tenant's default active
 // ingestion pipeline, or "" if none exists.
 func (s *Store) GetDefaultIngestionPipeline(ctx context.Context, tenantID uuid.UUID) (string, error) {
@@ -264,7 +294,7 @@ func (s *Store) GetDefaultIngestionPipeline(ctx context.Context, tenantID uuid.U
 	err := s.pool.QueryRow(ctx, `
 		SELECT pipeline_name FROM pipeline_registry
 		WHERE tenant_id = $1 AND pipeline_type = 'ingestion' AND is_default AND is_active
-		ORDER BY version DESC LIMIT 1`, tenantID).Scan(&name)
+		LIMIT 1`, tenantID).Scan(&name)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -278,14 +308,16 @@ func (s *Store) GetDefaultIngestionPipeline(ctx context.Context, tenantID uuid.U
 
 // CreateJob inserts an ingestion_jobs row with status queued. sourceConfig is a
 // snapshot of the source config (with source_id injected) used for the run.
+// pipelineSnapshot is the resolved pipeline config at crawl time, providing
+// reproducibility even if the pipeline is edited later.
 // createdBy is the preferred_username of the user who triggered the job.
-func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType string, sourceConfig json.RawMessage, createdBy string) (*models.IngestionJob, error) {
+func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType string, sourceConfig json.RawMessage, pipelineSnapshot json.RawMessage, createdBy string) (*models.IngestionJob, error) {
 	row := s.pool.QueryRow(ctx, `
-		INSERT INTO ingestion_jobs (tenant_id, source_type, source_config, created_by)
-		VALUES ($1, $2, $3, $4)
-		RETURNING id, tenant_id, source_type, source_config, status, total_docs,
+		INSERT INTO ingestion_jobs (tenant_id, source_type, source_config, pipeline_snapshot, created_by)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id, tenant_id, source_type, source_config, pipeline_snapshot, status, total_docs,
 		          processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at`,
-		tenantID, sourceType, sourceConfig, createdBy)
+		tenantID, sourceType, sourceConfig, pipelineSnapshot, createdBy)
 	job, err := scanJob(row)
 	if err != nil {
 		return nil, fmt.Errorf("creating ingestion job: %w", err)
@@ -296,7 +328,7 @@ func (s *Store) CreateJob(ctx context.Context, tenantID uuid.UUID, sourceType st
 // GetJob fetches one ingestion job by id.
 func (s *Store) GetJob(ctx context.Context, id uuid.UUID) (*models.IngestionJob, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, source_type, source_config, status, total_docs,
+		SELECT id, tenant_id, source_type, source_config, pipeline_snapshot, status, total_docs,
 		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
 		FROM ingestion_jobs WHERE id = $1`, id)
 	job, err := scanJob(row)
@@ -316,7 +348,7 @@ func (s *Store) GetJob(ctx context.Context, id uuid.UUID) (*models.IngestionJob,
 // the job reaches a terminal state.
 func (s *Store) FindActiveJobForSource(ctx context.Context, tenantID, sourceID uuid.UUID) (*models.IngestionJob, error) {
 	row := s.pool.QueryRow(ctx, `
-		SELECT id, tenant_id, source_type, source_config, status, total_docs,
+		SELECT id, tenant_id, source_type, source_config, pipeline_snapshot, status, total_docs,
 		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
 		FROM ingestion_jobs
 		WHERE tenant_id = $1 AND status IN ('queued', 'running')
@@ -347,7 +379,7 @@ func (s *Store) ListJobs(ctx context.Context, tenantID uuid.UUID, limit int) ([]
 	}
 
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, tenant_id, source_type, source_config, status, total_docs,
+		SELECT id, tenant_id, source_type, source_config, pipeline_snapshot, status, total_docs,
 		       processed_docs, failed_docs, started_at, completed_at, error_log, created_by, created_at
 		FROM ingestion_jobs
 		WHERE tenant_id = $1
@@ -433,8 +465,8 @@ func (s *Store) AppendJobError(ctx context.Context, id uuid.UUID, docID, stage, 
 
 func scanJob(row pgx.Row) (*models.IngestionJob, error) {
 	var j models.IngestionJob
-	err := row.Scan(&j.ID, &j.TenantID, &j.SourceType, &j.SourceConfig, &j.Status,
-		&j.TotalDocs, &j.ProcessedDocs, &j.FailedDocs, &j.StartedAt, &j.CompletedAt,
+	err := row.Scan(&j.ID, &j.TenantID, &j.SourceType, &j.SourceConfig, &j.PipelineSnapshot,
+		&j.Status, &j.TotalDocs, &j.ProcessedDocs, &j.FailedDocs, &j.StartedAt, &j.CompletedAt,
 		&j.ErrorLog, &j.CreatedBy, &j.CreatedAt)
 	if err != nil {
 		return nil, err
