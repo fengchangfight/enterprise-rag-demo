@@ -3,8 +3,8 @@
 ## Citation 体验修复
 
 ### 1. Nextcloud citation 直接打开文件
-- `services/chat-ui/index.html`：`citationLink()` 对 Nextcloud 文档优先使用 `/f/{nextcloud_file_id}` 内部文件链接。
-- 之前使用 `apps/files/?dir=...&scrollto=...` 只会定位到目录；`/f/{fileid}` 会在登录态下直接唤起文件预览/PDF 打开。
+- `services/chat-ui/index.html`：`citationLink()` 对 Nextcloud 文档使用 `apps/files/files/{fileid}?dir={dir}&openfile=true`。
+- 之前使用 `apps/files/?dir=...&scrollto=...` 只会定位到目录；`/f/{fileid}` 会重定向但不一定稳定唤起 viewer；手动验证 `apps/files/files/{fileid}?dir={dir}&openfile=true` 可稳定打开 PDF。
 - `rag-chat-ui` 容器已重启，新链接已生效。
 
 ### 2. 同一文档多 chunk 去重

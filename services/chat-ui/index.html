@@ -278,16 +278,20 @@ function emptyStateHTML() {
 function citationLink(c) {
   if (!c.source_type || !c.source_ref) return null;
   if (c.source_type === 'nextcloud') {
-    // Nextcloud internal file link: /f/{fileid} opens the file in the viewer.
-    // Fallback to the folder if we don't have a file id.
+    // Nextcloud file viewer link: /apps/files/files/{fileid}?dir={dir}&openfile=true
+    // opens the file directly in the browser (confirmed by manual test).
     if (c.nextcloud_file_id) {
-      return 'http://localhost:6032/f/' + encodeURIComponent(c.nextcloud_file_id);
+      var idx = c.source_ref.lastIndexOf('/');
+      var dir = (idx > 0) ? ('/' + c.source_ref.substring(0, idx)) : '/';
+      return 'http://localhost:6032/apps/files/files/' + encodeURIComponent(c.nextcloud_file_id) +
+             '?dir=' + encodeURIComponent(dir) + '&openfile=true';
     }
-    var idx = c.source_ref.lastIndexOf('/');
-    if (idx > 0) {
-      var dir = '/' + c.source_ref.substring(0, idx);
-      var file = c.source_ref.substring(idx + 1);
-      return 'http://localhost:6032/apps/files/?dir=' + encodeURIComponent(dir) + '&scrollto=' + encodeURIComponent(file);
+    // Fallback to folder if no file id.
+    var idx2 = c.source_ref.lastIndexOf('/');
+    if (idx2 > 0) {
+      var dir2 = '/' + c.source_ref.substring(0, idx2);
+      var file = c.source_ref.substring(idx2 + 1);
+      return 'http://localhost:6032/apps/files/?dir=' + encodeURIComponent(dir2) + '&scrollto=' + encodeURIComponent(file);
     }
   }
   return null;
