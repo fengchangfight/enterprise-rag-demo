@@ -47,7 +47,7 @@
 | What is the Process ID Limits and Reservations Kubernetes concept about? | ✅ | concepts_policy_pid-limiting.md |
 
 ### 4. 仍受限的查询
-- **Which country had the highest alcohol consumption in the 2010 alcohol consumption by country data?** — 旧索引中酒精表仍是巨型 chunk，且查询需要跨整个表格取 max，当前 chunk 格式下 LLM 难以回答。需重 crawl 后生效。
+- **Which country had the highest alcohol consumption in the 2010 alcohol consumption by country data?** — 根因是当前 `cross-encoder/ms-marco-MiniLM-L-6-v2` reranker 只有 512 tokens，对巨型 table chunk 打分极低，把正确 chunk 挤出 top5。企业级修复应换用更长上下文的 reranker（如 `jina-reranker-v2-base-multilingual`，8K tokens）。**当前决定保持不变，暂不更换 reranker。**
 - **What is the Kubernetes Pod Security Admission policy and how does it work?** — 当前语料中只有 Pod Security **Policy/Standards** 文档，缺少专门讲 Pod Security Admission 的文档。检索到的上下文不足以直接回答 "how does it work"。
 
 ### 5. Commit / Push
