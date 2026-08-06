@@ -245,7 +245,7 @@ class RAGPipeline:
                     if isinstance(cache_result.entry.sources, str)
                     else cache_result.entry.sources
                 )
-                citations = self._extract_citations(answer, ranked)
+                answer, citations = self._extract_citations(answer, ranked)
                 latency_ms = (time.perf_counter() - start_time) * 1000
                 log_query_summary(
                     ctx.request_id, user_id, tenant_id_str, req.query,
@@ -370,7 +370,7 @@ class RAGPipeline:
                     logger.warning("Presidio CB open — skipping PII redaction")
 
             # ── Step 9.5: Citation Parsing ──
-            citations = self._extract_citations(answer, ranked)
+            answer, citations = self._extract_citations(answer, ranked)
 
             # ── Step 10: Store in Semantic Cache ──
             sources_for_cache = [
@@ -803,22 +803,45 @@ Answer:"""
             logger.warning("PII redaction failed: %s", e)
             return text
 
-    def _extract_citations(self, answer: str, ranked: list[RetrievedChunk]) -> list[Citation]:
-        """Parse [Source N] markers from the generated answer into structured citations."""
-        if not answer or not ranked:
-            return []
+    def _extract_citations(self, answer: str, ranked: list[RetrievedChunk]) -> tuple[str, list[Citation]]:
+        """Parse [Source N] markers from the generated answer into structured citations.
 
-        seen: set[int] = set()
-        citations: list[Citation] = []
+        Citations are deduplicated by document so the same source file is shown only
+        once in the UI, and the answer markers are rewritten to stay consistent with
+        the deduplicated citation list.
+        """
+        if not answer or not ranked:
+            return answer, []
+
+        # First pass: discover all cited source indices in the order they appear.
+        ordered_indices: list[int] = []
         for match in re.finditer(r"\[Source\s*(\d+)\]", answer):
             idx = int(match.group(1))
-            if idx in seen or idx < 1 or idx > len(ranked):
+            if idx < 1 or idx > len(ranked):
                 continue
-            seen.add(idx)
+            if idx not in ordered_indices:
+                ordered_indices.append(idx)
+
+        # Build a deduplicated citation list, one entry per unique document.
+        seen_doc_ids: set[str] = set()
+        deduped_citations: list[Citation] = []
+        old_to_new: dict[int, int] = {}
+        for idx in ordered_indices:
             chunk = ranked[idx - 1]
-            citations.append(
+            doc_id_str = str(chunk.doc_id)
+            if doc_id_str in seen_doc_ids:
+                # Map this source index to the existing citation for the same doc.
+                for c in deduped_citations:
+                    if str(c.doc_id) == doc_id_str:
+                        old_to_new[idx] = c.index
+                        break
+                continue
+            seen_doc_ids.add(doc_id_str)
+            new_index = len(deduped_citations) + 1
+            old_to_new[idx] = new_index
+            deduped_citations.append(
                 Citation(
-                    index=idx,
+                    index=new_index,
                     chunk_id=chunk.chunk_id,
                     doc_id=chunk.doc_id,
                     title=chunk.title,
@@ -827,7 +850,15 @@ Answer:"""
                     page_number=chunk.page_number,
                 )
             )
-        return citations
+
+        # Rewrite answer markers so [Source N] always refers to the deduped index.
+        def _replace_marker(match: re.Match) -> str:
+            idx = int(match.group(1))
+            new_idx = old_to_new.get(idx, idx)
+            return f"[Source {new_idx}]"
+
+        rewritten = re.sub(r"\[Source\s*(\d+)\]", _replace_marker, answer)
+        return rewritten, deduped_citations
 
     def _build_response(
         self,

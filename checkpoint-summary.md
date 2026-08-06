@@ -1,5 +1,19 @@
 # Checkpoint Summary — 2026-08-05
 
+## Citation 体验修复
+
+### 1. Nextcloud citation 直接打开文件
+- `services/chat-ui/index.html`：`citationLink()` 对 Nextcloud 文档优先使用 `/f/{nextcloud_file_id}` 内部文件链接。
+- 之前使用 `apps/files/?dir=...&scrollto=...` 只会定位到目录；`/f/{fileid}` 会在登录态下直接唤起文件预览/PDF 打开。
+- `rag-chat-ui` 容器已重启，新链接已生效。
+
+### 2. 同一文档多 chunk 去重
+- `services/query-api/app/orchestration/pipeline.py`：`_extract_citations()` 现在按 `doc_id` 去重，多个 chunk 引用同一文件时只显示一条 citation。
+- 同时重写回答中的 `[Source N]` 标记，使其与去重后的 citation 索引保持一致。
+- 实测 HPKE 查询：之前同一 `rfc9180.pdf` 出现 3 条 citation，现在合并为 1 条。
+
+---
+
 ## Query Pipeline 质量提升（向 99% 成功率推进）
 
 ### 1. 改动

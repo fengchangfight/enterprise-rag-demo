@@ -278,9 +278,10 @@ function emptyStateHTML() {
 function citationLink(c) {
   if (!c.source_type || !c.source_ref) return null;
   if (c.source_type === 'nextcloud') {
-    // If we have the Nextcloud file id, open the file directly; otherwise fall back to the folder.
+    // Nextcloud internal file link: /f/{fileid} opens the file in the viewer.
+    // Fallback to the folder if we don't have a file id.
     if (c.nextcloud_file_id) {
-      return 'http://localhost:6032/apps/files/?dir=/' + encodeURIComponent(c.source_ref.substring(0, c.source_ref.lastIndexOf('/'))) + '&openfile=' + encodeURIComponent(c.nextcloud_file_id);
+      return 'http://localhost:6032/f/' + encodeURIComponent(c.nextcloud_file_id);
     }
     var idx = c.source_ref.lastIndexOf('/');
     if (idx > 0) {
