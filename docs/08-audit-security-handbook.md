@@ -158,7 +158,7 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
        │ query_text:  "what is the salary range for senior engineers"     │
        │ created_at:  2026-07-24 13:45:22                                 │
        │ latency_ms:  2,340                                               │
-       │ model_used:  deepseek-r1:8b                                      │
+       │ model_used:  deepseek-standard                                   │
        └──────────────────────────────────────────────────────────────────┘
 
 14:10  Frank examines the retrieved_chunks column (JSONB):
@@ -169,14 +169,14 @@ A data leak is suspected. Frank needs to reconstruct exactly what happened.
            "doc_id": "doc-eng-career",
            "title": "Engineering Career Ladder",
            "classification": "internal",
-           "acl_tags": ["dept:engineering"],
+           "acl_tags": ["engineering"],
            "score": 0.76
          }
        ]
 
        → The restricted doc `doc-eng-comp-2026` does NOT appear in the
          retrieved chunks. The Qdrant and PostgreSQL pre-filters already
-         excluded it using Dave's group scope (`dept:engineering`). ✅
+         excluded it using Dave's group scope (`engineering`). ✅
 
 14:15  Frank traces the ACL decision:
 
@@ -624,8 +624,8 @@ containing what looked like customer data. The on-call SRE escalated to Frank.
 
        Step 2: WHO is Eve?
        ──────────────────
-       Keycloak: eve-nakamura, groups: /tenant-engineering/viewer
-       Role: rag-viewer
+       Keycloak: eve-nakamura, groups: engineering
+       Role: viewer
        → Legitimate user with query access ✅
 
        Step 3: WHAT was retrieved?
@@ -678,7 +678,7 @@ containing what looked like customer data. The on-call SRE escalated to Frank.
          AND created_at BETWEEN '02:11:00' AND '02:11:05';
 
        → ACL decision: ALLOWED
-       → Reason: eve-nakamura has role=rag-viewer, doc classification="internal"
+       → Reason: eve-nakamura has group=engineering, doc classification="internal"
          → "internal" docs are accessible to all tenant members ✅
 
        Step 6: WAS the document correctly classified?
@@ -686,7 +686,7 @@ containing what looked like customer data. The on-call SRE escalated to Frank.
        SELECT title, classification, acl FROM documents WHERE id = 'doc-customer-tickets';
 
        → classification: "internal"
-       → acl: {"viewer_depts": ["engineering", "support"]}
+       → acl_tags: ["engineering", "support"]
 
        ⚠️ This should probably be "confidential", not "internal".
           Customer contact info + financials should not be broadly accessible.
@@ -756,11 +756,11 @@ After these 5 scenarios, Frank writes his wishlist:
 | Full query trace: retrieve → ACL → rerank → generate → redact | P0 | ✅ query_log JSONB columns |
 | Classification-aware access reporting | P0 | ✅ SQL queryable |
 | GDPR right-to-be-forgotten workflow | P1 | ⚠️ Manual process, no automation |
-| Pre-retrieval ACL filtering (Qdrant pre-filter) | P1 | ❌ Post-retrieval only |
+| Pre-retrieval ACL filtering (Qdrant pre-filter) | P0 | ✅ Implemented via payload filter on acl_tags |
 | Document-level PII scan at ingest time | P1 | ✅ Done (Layer 1) |
 | Automated classification recommendation | P2 | ❌ Not implemented |
 | User behavior anomaly detection | P2 | ❌ Not implemented |
-| Cross-tenant access attempt detection | P2 | ❌ No cross-tenant isolation beyond collection naming |
+| Cross-tenant access attempt detection | P1 | ✅ Tenant isolation via collection naming + tenant_id checks in API/store |
 
 **Frank's closing thought**: "A secure RAG system isn't one that blocks
 everything. It's one that lets legitimate work happen while catching

@@ -22,13 +22,13 @@ POST /api/v1/sources
 ```
 
 ```json
-// Request
+// Request — Nextcloud
 {
   "tenant_id": "uuid",
   "source_type": "nextcloud",
   "name": "Engineering Nextcloud",
   "config": {
-    "base_url": "https://nextcloud.company.com",
+    "base_url": "http://nextcloud:80",
     "username": "rag-service",
     "password": "***",
     "folders": {
@@ -41,16 +41,38 @@ POST /api/v1/sources
   "schedule": "0 2 * * *"     // optional: cron for periodic sync
 }
 
+// Request — Outline Wiki
+{
+  "tenant_id": "uuid",
+  "source_type": "outline",
+  "name": "Outline Wiki",
+  "config": {
+    "api_base_url": "http://outline:3003",
+    "public_url": "http://localhost:6030",
+    "api_token": "ol_api_...",
+    "collections": {
+      "Engineering": "engineering",
+      "Legal": "legal"
+    }
+  },
+  "pipeline_id": "uuid"
+}
+
 // Response 201
 {
   "source_id": "uuid",
   "tenant_id": "uuid",
-  "source_type": "nextcloud",
-  "name": "Engineering Nextcloud",
-  "config": { ... },
+  "source_type": "outline",
+  "name": "Outline Wiki",
+  "config": {
+    "api_token": "***",
+    "collections": {
+      "Engineering": "engineering",
+      "Legal": "legal"
+    }
+  },
   "pipeline_id": "uuid",
   "pipeline_name": "default-pipeline",
-  "schedule": "0 2 * * *",
   "status": "active",
   "created_at": "ISO8601"
 }
@@ -71,8 +93,8 @@ POST /api/v1/ingest
 // Request — source-based
 {
   "tenant_id": "uuid",
-  "source_id": "uuid",
-  "mode": "full | incremental",
+: "uuid",
+  "mode": "full | failed",
   "filter": {
     "modified_after": "ISO8601",
     "file_pattern": "*.pdf"
@@ -230,7 +252,9 @@ POST /api/v1/query
       "title": "Data Retention Policy v3",
       "content_snippet": "Customer PII must be retained for...",
       "relevance_score": 0.94,
-      "page_number": 12
+      "page_number": 12,
+      "source_type": "nextcloud",
+      "source_ref": "Legal/policies/retention-v3.pdf"
     }
   ],
   "citations": [
@@ -241,7 +265,11 @@ POST /api/v1/query
       "title": "Data Retention Policy v3",
       "content_snippet": "Customer PII must be retained for...",
       "relevance_score": 0.94,
-      "page_number": 12
+      "page_number": 12,
+      "source_type": "nextcloud",
+      "source_ref": "Legal/policies/retention-v3.pdf",
+      "nextcloud_file_id": "2602",
+      "url": "http://localhost:6032/apps/files/files/2602?dir=/Legal/policies&openfile=true"
     }
   ],
   "metadata": {

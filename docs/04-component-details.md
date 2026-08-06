@@ -119,9 +119,10 @@ Collection 按 **`(tenant_id, vector_space, embedding_model, vector_dimension)`*
 rag_{tenant_id}_{vector_space}_{safe_model_name}_{dim}
 # 例：rag_00000000_0000_0000_0000_000000000001_general_zhipu_embedding_2_1024
 ```
-- 同一 vector space + 同一 embedding model 的多个数据源（nextcloud / wiki / gitea）共享一个 collection，天然跨源检索
+- 同一 vector space + 同一 embedding model 的多个数据源（nextcloud / outline / gitea）共享一个 collection，天然跨源检索
 - 不同 embedding model / 不同维度必须物理隔离，为未来 email、Teams 等专用模型及模型升级双写留有余地
 - Distance: Cosine
+- POC 默认维度：**1024**（`zhipu-embedding-2` via Zhipu AI / OpenAI-compatible API）
 
 ### Payload Indexes（新 collection 由 indexer-worker 自动创建）：
 ```
@@ -359,24 +360,34 @@ GET  /health
 ```
 
 ### Model:
-- `all-MiniLM-L6-v2` (sentence-transformers)
-- 384 dimensions, 80MB model size
-- CPU inference (no GPU needed)
-- ~100 docs/sec on modern CPU
+- Default: `zhipu-embedding-2` (Zhipu AI, OpenAI-compatible API)
+- **1024 dimensions**
+- Cloud inference — no local GPU needed
+- Configurable via environment variables; supports multiple OpenAI-compatible providers
+
+### Configuration
+```python
+# Register a provider:
+EMBED_PROVIDER_NAME=embedding-2
+EMBED_MODEL_NAME=embedding-2
+EMBED_BASE_URL=https://open.bigmodel.cn/api/paas/v4
+EMBED_API_KEY=sk-...
+EMBED_DIMS=1024
+EMBED_PROVIDER_NAME=zhipuai
+```
 
 ### Implementation (FastAPI):
 ```python
 from fastapi import FastAPI
-from sentence_transformers import SentenceTransformer
 from pydantic import BaseModel
-import numpy as np
+import httpx
 
 app = FastAPI()
-model = SentenceTransformer("all-MiniLM-L6-v2")
 
 class EmbedRequest(BaseModel):
     texts: list[str]
     normalize: bool = True
+    model: str | None = None  # uses default provider if omitted
 
 class EmbedResponse(BaseModel):
     embeddings: list[list[float]]
@@ -387,19 +398,15 @@ class EmbedResponse(BaseModel):
 
 @app.post("/embed/batch", response_model=EmbedResponse)
 async def embed_batch(req: EmbedRequest):
-    import time
-    start = time.time()
-    vectors = model.encode(
-        req.texts,
-        normalize_embeddings=req.normalize,
-        show_progress_bar=False
-    )
+    # Proxies to configured OpenAI-compatible embedding endpoint
+    # (Zhipu, OpenAI, vLLM, etc.)
+    ...
     return EmbedResponse(
-        embeddings=vectors.tolist(),
-        dimensions=384,
-        model="all-MiniLM-L6-v2",
+        embeddings=vectors,
+        dimensions=1024,
+        model="zhipu-embedding-2",
         count=len(req.texts),
-        latency_ms=(time.time() - start) * 1000
+        latency_ms=latency_ms
     )
 ```
 

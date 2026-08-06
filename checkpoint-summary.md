@@ -1,5 +1,24 @@
 # Checkpoint Summary — 2026-08-06
 
+## 文档同步更新（Outline / 多数据源 / Admin UI 相关）
+
+为使 `docs/` 下文档与当前实现保持逻辑一致，已更新以下文档：
+
+| 文档 | 主要更新 |
+|------|----------|
+| `docs/01-architecture.md` | L0 数据源加入 Nextcloud；Qdrant 向量维度改为 1024；EMBED 步骤改为 `zhipu-embedding-2` |
+| `docs/02-data-model.md` | `source_type` 枚举加入 outline/nextcloud；chunk embedding 改为 `vector(1024)`；collection 命名/维度/示例更新 |
+| `docs/03-api-design.md` | 注册 source 增加 Outline 示例；ingestion `mode` 改为 `full \| failed`；citation 示例增加 `source_type`/`source_ref`/`url` |
+| `docs/04-component-details.md` | Qdrant collection 说明加入 outline；Embedding Service 改为 zhipu-embedding-2 / 1024d |
+| `docs/08-audit-security-handbook.md` | ACL tag 从 `dept:engineering` 改为 plain group `engineering`；Qdrant ACL pre-filter 标记为已实现；模型名改为 `deepseek-standard` |
+| `docs/09-demo-runbook.md` | Keycloak 端口改为 6010；移除 Ollama；Phase 2 改为 Nextcloud + Outline 注册/测试/crawl；Phase 3 增加跨 source 查询；summary card 同步 |
+| `docs/13-data-sources.md` | 顶部表格加入 Outline/Nextcloud；新增 Outline Wiki 和 Nextcloud 实现章节；数据量估算改为 1024d |
+| `docs/15-conversation-chat-ui.md` | citation 响应示例增加 `source_type`/`source_ref`/`nextcloud_file_id`/`url`；新增“Clickable Source Links”小节说明 Nextcloud/Outline 链接构造 |
+
+已提交并 push。
+
+---
+
 ## Outline Wiki Connector 与多数据源查询
 
 ### 1. 实现 Outline Wiki data connector

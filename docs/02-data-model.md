@@ -9,7 +9,7 @@ This is the canonical document structure. Every connector normalizes to this.
   "$schema": "https://ragpipeline.local/schemas/document-v1.json",
   "doc_id": "uuid",
   "tenant_id": "uuid",
-  "source_type": "minio | postgres | manual | webhook",
+  "source_type": "nextcloud | outline | minio | postgres | manual | webhook",
   "source_ref": "string — URI of original document",
   "ingestion_id": "uuid — batch/task identifier",
   "content_type": "text/plain | text/html | application/pdf | ...",
@@ -22,10 +22,10 @@ This is the canonical document structure. Every connector normalizes to this.
     {
       "chunk_id": "uuid",
       "chunk_index": 0,
-      "content": "chunk text (≤512 tokens)",
-      "token_count": 384,
+      "content": "chunk text (≤2048 chars)",
+      "token_count": 512,
       "embedding": [0.12, -0.34, ...],
-      "embedding_model": "all-MiniLM-L6-v2",
+      "embedding_model": "zhipu-embedding-2",
       "metadata": {
         "section_title": "Overview",
         "section_level": 1,
@@ -142,7 +142,7 @@ CREATE TABLE chunks (
     chunk_index     INTEGER NOT NULL,
     content         TEXT NOT NULL,
     token_count     INTEGER,
-    embedding       vector(384),           -- pgvector: same dim as Qdrant
+    embedding       vector(1024),          -- pgvector: same dim as Qdrant
     section_title   TEXT,
     section_level   INTEGER,
     page_number     INTEGER,
@@ -323,10 +323,10 @@ CREATE INDEX idx_query_created ON query_log(created_at DESC);
 ### 2.5 Qdrant Collection Schema
 
 ```python
-# Per-tenant collection: "rag_{tenant_id}"
+# Per-tenant collection: "rag_{tenant_id}_{vector_space}_{model}_{dim}"
 # Vector config:
 {
-    "size": 384,
+    "size": 1024,
     "distance": "Cosine"
 }
 
@@ -341,9 +341,9 @@ CREATE INDEX idx_query_created ON query_log(created_at DESC);
     "page_number": 1,
     "chunk_index": 0,
     "classification": "internal",
-    "acl_tags": ["dept:engineering", "role:manager"],
-    "source_type": "minio",
-    "source_ref": "s3://bucket/path/doc.pdf",
+    "acl_tags": ["engineering", "legal"],
+    "source_type": "outline",
+    "source_ref": "7d63c37d-87fb-420b-b637-35e846114157",
     "created_at": "ISO8601"
 }
 
@@ -421,7 +421,7 @@ CREATE INDEX idx_query_created ON query_log(created_at DESC);
     {
       "chunk_id": "uuid",
       "chunk_index": 0,
-      "token_count": 384
+      "token_count": 512
     }
   ]
 }
@@ -438,7 +438,7 @@ CREATE INDEX idx_query_created ON query_log(created_at DESC);
   "tenant_id": "uuid",
   "ingestion_job_id": "uuid",
   "timestamp": "ISO8601",
-  "embedding_model": "all-MiniLM-L6-v2",
+  "embedding_model": "zhipu-embedding-2",
   "payload": {
     "doc_id": "uuid",
     "chunks": [

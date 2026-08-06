@@ -28,18 +28,18 @@ docker compose -f infrastructure/docker-compose.yml up -d
 # 3. Wait for healthy
 bash scripts/health-check.sh
 
-# 4. Pull models (8GB: only 1.5B fits)
-docker exec -it rag-ollama ollama pull deepseek-r1:1.5b
-
-# 5. Generate sample data
+# 4. Generate sample data (Nextcloud group folders + Outline collections)
 bash scripts/generate-sample-data.sh
+python3 scripts/seed_outline_bulk.py
 
-# 6. Open browser tabs:
+# 5. Open browser tabs:
 #    - Grafana:      http://localhost:3000
 #    - Jaeger:       http://localhost:16686
 #    - Redpanda:     http://localhost:8085
-#    - MinIO:        http://localhost:9001
-#    - Keycloak:     http://localhost:8081
+#    - MinIO:        http://localhost:9001   (object storage only; not a data source)
+#    - Keycloak:     http://localhost:6010
+#    - Nextcloud:    http://localhost:6032
+#    - Outline:      http://localhost:6030
 ```
 
 ---
@@ -52,13 +52,12 @@ bash scripts/generate-sample-data.sh
 ► Demo: "22 services, one command. Watch them come up."
 
 $ docker compose -f infrastructure/docker-compose.yml up -d
-[+] Running 21/21
+[+] Running 22/22
  ✔ Container rag-postgres       Healthy
  ✔ Container rag-redpanda       Healthy
  ✔ Container rag-minio          Healthy
  ✔ Container rag-qdrant         Healthy
  ✔ Container rag-keycloak       Healthy
- ✔ Container rag-ollama         Healthy
  ✔ Container rag-litellm        Healthy
  ✔ Container rag-presidio-analyzer  Healthy
  ✔ Container rag-presidio-anonymizer Healthy
@@ -73,6 +72,8 @@ $ docker compose -f infrastructure/docker-compose.yml up -d
  ✔ Container rag-chunker-worker Healthy
  ✔ Container rag-embedding-worker   Healthy
  ✔ Container rag-indexer-worker Healthy
+ ✔ Container rag-nextcloud      Healthy
+ ✔ Container rag-outline        Healthy
  ✔ Container rag-traefik        Healthy
 
 $ bash scripts/health-check.sh
@@ -81,7 +82,6 @@ $ bash scripts/health-check.sh
   ✅ rag-qdrant
   ✅ rag-minio
   ✅ rag-keycloak
-  ✅ rag-ollama
   ✅ rag-litellm
   ✅ rag-presidio-analyzer
   ✅ rag-presidio-anonymizer
@@ -92,7 +92,9 @@ $ bash scripts/health-check.sh
   ✅ rag-prometheus
   ✅ rag-grafana
   ✅ rag-jaeger
-  === Results: 16 passed, 0 failed ===
+  ✅ rag-nextcloud
+  ✅ rag-outline
+  === Results: 17 passed, 0 failed ===
 ```
 
 ### 1.2 Pre-Seeded Data
@@ -101,26 +103,38 @@ $ bash scripts/health-check.sh
 ► Demo: "The system comes with pre-configured tenants, users, models,
          prompts, and pipelines. No manual setup needed."
 
-Open Keycloak (http://localhost:8081) → admin / changeme_keycloak_2024
-→ Realm: ragpipeline
-→ Users: alice-admin, bob-editor, carol-viewer, dave-hr-admin, eve-hr-viewer
-→ Groups: /tenant-engineering/{admin,editor,viewer}, /tenant-hr/{admin,editor,viewer}
+Open Keycloak (http://localhost:6010) → admin / changeme_keycloak_2024
+→ Realm: acmecorp
+→ Users: alice.chen, bob.smith, carol.jones, diana.chen, …
+→ Groups: admin, engineering, legal
 
 $ curl http://localhost/api/v1/models?tenant_id=00000000-0000-0000-0000-000000000001
 {
   "items": [
-    {"model_name": "deepseek-small", "provider": "ollama", "model_id": "deepseek-r1:8b"},
-    {"model_name": "embedding-minilm", "provider": "sentence-transformers"}
+    {"model_name": "deepseek-cheap", "model_type": "generation", "provider": "deepseek"},
+    {"model_name": "deepseek-standard", "model_type": "generation", "provider": "deepseek"},
+    {"model_name": "zhipu-embedding-2", "model_type": "embedding", "provider": "zhipuai"},
+    {"model_name": "reranker-marco", "model_type": "reranker", "provider": "sentence-transformers"}
   ],
-  "total": 2
+  "total": 4
 }
 
-$ curl http://localhost/api/v1/pipelines?tenant_id=00000000-0000-0000-0000-000000000001
+$ curl "http://localhost/api/v1/pipelines?tenant_id=00000000-0000-0000-0000-000000000001&pipeline_type=ingestion"
 {
   "items": [
-    {"pipeline_name": "default-pipeline", "version": 1, "is_default": true}
+    {"pipeline_name": "default-pipeline", "pipeline_type": "ingestion", "version": 1, "is_default": true}
   ],
   "total": 1
+}
+
+$ curl "http://localhost/api/v1/pipelines?tenant_id=00000000-0000-0000-0000-000000000001&pipeline_type=query"
+{
+  "items": [
+    {"pipeline_name": "default-query", "pipeline_type": "query", "version": 1, "is_default": true},
+    {"pipeline_name": "keyword-query", "pipeline_type": "query", "version": 1, "is_default": false},
+    {"pipeline_name": "semantic-query", "pipeline_type": "query", "version": 1, "is_default": false}
+  ],
+  "total": 3
 }
 ```
 
@@ -131,62 +145,82 @@ Docker Compose gives you a working multi-tenant RAG system in one command."
 
 ## Phase 2: Data Onboarding — The Happy Path (8 min)
 
-### 2.1 Register a Data Source
+### 2.1 Pre-Seeded Nextcloud Source
+
+The POC seeds one Nextcloud source automatically (`003-seed.sql`). You can
+see it in the admin portal or via API:
 
 ```
-► Demo: "First, tell the system where your documents live."
+$ curl -s "http://localhost/api/v1/sources?tenant_id=00000000-0000-0000-0000-000000000001" | jq .
+{
+  "items": [
+    {
+      "id": "src-nextcloud-...",
+      "source_type": "nextcloud",
+      "name": "Nextcloud Group Folders (Engineering/Legal)",
+      "config": {
+        "base_url": "http://nextcloud:80",
+        "username": "admin",
+        "password": "***",
+        "folders": {"Engineering": "engineering", "Legal": "legal"}
+      },
+      "status": "active"
+    }
+  ],
+  "total": 1
+}
+```
 
+Open Nextcloud → http://localhost:6032 → log in as `alice.chen` / `changeme123`
+→ Files → `Engineering/` and `Legal/` group folders with RFCs, datasets, and
+policies.
+
+### 2.2 Register an Outline Wiki Source
+
+```
+► Demo: "Let's add a second source type — Outline Wiki."
+
+# 1. Test the connection first.
+$ curl -s -X POST http://localhost/api/v1/sources/test \
+  -H "Content-Type: application/json" \
+  -d '{
+    "source_type": "outline",
+    "config": {
+      "api_base_url": "http://outline:3003",
+      "public_url": "http://localhost:6030",
+      "api_token": "ol-api-token-placeholder",
+      "collections": {"Engineering": "engineering", "Legal": "legal"}
+    }
+  }'
+
+→ {"ok": true, "message": "connection ok", "sample": {"ref": "...", "name": "..."}}
+
+# 2. Register the source.
 $ curl -s -X POST http://localhost/api/v1/sources \
   -H "Content-Type: application/json" \
   -d '{
     "tenant_id": "00000000-0000-0000-0000-000000000001",
-    "source_type": "minio",
-    "name": "Engineering Documents",
+    "source_type": "outline",
+    "name": "Outline Wiki (Engineering/Legal)",
     "config": {
-      "endpoint": "minio:9000",
-      "bucket": "corporate-docs",
-      "access_key": "minioadmin",
-      "secret_key": "changeme_minio_2024"
-    },
-    "schedule": "0 3 * * *"
+      "api_base_url": "http://outline:3003",
+      "public_url": "http://localhost:6030",
+      "api_token": "ol-api-token-placeholder",
+      "collections": {"Engineering": "engineering", "Legal": "legal"}
+    }
   }'
 
 → 201 Created
 {
-  "source_id": "src-7a3b-...",
-  "status": "active",
-  "name": "Engineering Documents"
+  "id": "src-outline-...",
+  "source_type": "outline",
+  "name": "Outline Wiki (Engineering/Legal)",
+  "status": "active"
 }
 ```
 
-### 2.2 Upload Documents to MinIO
-
-```
-► Demo: "Let's upload some real enterprise documents."
-
-$ bash scripts/generate-sample-data.sh
-
-=== Generating Sample Data ===
-[1/4] Configuring MinIO client...
-  MinIO bucket 'corporate-docs' ready
-[2/4] Generating sample corporate documents...
-  Created: data-retention-policy.txt (2.1 KB)
-  Created: revenue-recognition.txt (1.8 KB)
-  Created: gdpr-compliance.txt (2.5 KB)
-  Created: risk-factors.txt (3.2 KB)
-  Created: pto-policy.txt (1.9 KB)
-[3/4] Uploading documents to MinIO...
-  Uploaded: data-retention-policy.txt
-  Uploaded: revenue-recognition.txt
-  Uploaded: gdpr-compliance.txt
-  Uploaded: risk-factors.txt
-  Uploaded: pto-policy.txt
-[4/4] Verifying uploads...
-  5 documents in bucket 'corporate-docs'
-```
-
-Open MinIO Console → http://localhost:9001
-→ Bucket "corporate-docs" → 5 objects visible
+Open Outline → http://localhost:6030 → log in as `alice.chen` →
+Engineering and Legal collections with onboarding and compliance pages.
 
 ### 2.3 Trigger Full Ingestion
 
@@ -194,11 +228,12 @@ Open MinIO Console → http://localhost:9001
 ► Demo: "Now let's ingest them. The system will normalize, chunk, embed,
          and index each document through a 5-stage event-driven pipeline."
 
+# Nextcloud full crawl
 $ curl -s -X POST http://localhost/api/v1/ingest \
   -H "Content-Type: application/json" \
   -d '{
     "tenant_id": "00000000-0000-0000-0000-000000000001",
-    "source_id": "src-7a3b-...",
+    "source_id": "src-nextcloud-...",
     "mode": "full"
   }'
 
@@ -211,16 +246,27 @@ $ curl -s -X POST http://localhost/api/v1/ingest \
   }
 }
 
+# Outline full crawl
+$ curl -s -X POST http://localhost/api/v1/ingest \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "source_id": "src-outline-...",
+    "mode": "full"
+  }'
+
+→ 202 Accepted { "ingestion_job_id": "job-0002", "status": "queued" }
+
 ► Demo: "Watch the pipeline in real-time."
 
 Open Redpanda Console → http://localhost:8085
 → Topics tab → Watch messages flowing:
 
-  raw.documents          → 5 messages
-  normalized.documents   → 5 messages (text extracted)
-  chunked.text          → 23 messages (split into chunks)
-  embeddings.events     → 23 messages (vectors attached)
-  indexing.events       → 5 messages (confirmed in Qdrant)
+  raw.documents          → N messages
+  normalized.documents   → N messages (text extracted)
+  chunked.text           → ~5×N messages (split into chunks)
+  embeddings.events      → ~5×N messages (1024-d vectors attached)
+  indexing.events        → N messages (confirmed in Qdrant)
 
 ► Demo: "Check the progress."
 
@@ -228,26 +274,45 @@ $ curl -s http://localhost/api/v1/ingest/job-0001/status
 {
   "ingestion_job_id": "job-0001",
   "status": "running",
-  "total_docs": 5,
-  "processed_docs": 3,
+  "total_docs": 1200,
+  "processed_docs": 800,
   "failed_docs": 0,
-  "started_at": "2026-07-24T10:00:00Z"
+  "started_at": "2026-07-24T10:00:00Z",
+  "triggered_by": "alice.chen"
 }
 
-# After ~15 seconds...
+# After the crawl finishes...
 $ curl -s http://localhost/api/v1/ingest/job-0001/status
 {
   "ingestion_job_id": "job-0001",
   "status": "completed",
-  "total_docs": 5,
-  "processed_docs": 5,
+  "total_docs": 1200,
+  "processed_docs": 1200,
   "failed_docs": 0,
-  "completed_at": "2026-07-24T10:00:14Z"
+  "completed_at": "2026-07-24T10:05:00Z"
 }
 ```
 
-**Key message**: "5 documents → ~23 chunks → ~23 vectors → indexed in Qdrant.
-All async, all event-driven, all observable. ~14 seconds end-to-end."
+**Key message**: "Documents from both Nextcloud and Outline flow through the
+same ingestion pipeline: normalize → chunk → embed with `zhipu-embedding-2`
+(1024-d) → index in Qdrant. Each source can be crawled independently; the
+default query pipeline later retrieves from both."
+
+### 2.4 Re-Crawl Only Failed Documents
+
+```
+► Demo: "If some documents failed, we don't need to re-crawl everything."
+
+$ curl -s -X POST http://localhost/api/v1/ingest \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "source_id": "src-nextcloud-...",
+    "mode": "failed"
+  }'
+
+→ 202 Accepted { "ingestion_job_id": "job-0003", "status": "queued" }
+```
 
 ---
 
@@ -274,20 +339,55 @@ $ curl -s -X POST http://localhost/api/v1/query \
              audit trails, and supporting documentation.",
   "sources": [
     {
-      "title": "Data Retention Policy",
+      "chunk_id": "chu-001",
+      "doc_id": "doc-retention-v3",
+      "title": "Data Retention Policy v3",
       "content_snippet": "3.1 Financial Records: 7 years per SEC regulations...",
       "relevance_score": 0.94,
-      "page_number": 1
+      "source_type": "nextcloud",
+      "source_ref": "Engineering/policies/retention-policy-v3.pdf",
+      "nextcloud_file_id": "12345",
+      "url": "http://localhost:6032/apps/files/files/12345?dir=/Engineering/policies&openfile=true"
     }
   ],
   "metadata": {
-    "model": "deepseek-r1:8b",
+    "model": "deepseek-standard",
     "retrieval_count": 20,
     "cache_hit": false,
     "guard": {"input_blocked": false, "input_flags": []},
     "latency_ms": 1840
   }
 }
+```
+
+### 3.2 Cross-Source Query
+
+```
+► Demo: "The default query pipeline searches across every data source
+         that shares the same vector space."
+
+$ curl -s -X POST http://localhost/api/v1/query \
+  -H "Content-Type: application/json" \
+  -d '{
+    "tenant_id": "00000000-0000-0000-0000-000000000001",
+    "query": "How do we classify sensitive customer data?",
+    "stream": false
+  }' | jq '.sources'
+
+[
+  {
+    "title": "Data Classification Policy",
+    "source_type": "nextcloud",
+    "source_ref": "Engineering/policies/data-classification.pdf",
+    "url": "http://localhost:6032/apps/files/files/...?..."
+  },
+  {
+    "title": "Legal — Customer Data Handling",
+    "source_type": "outline",
+    "source_ref": "customer-data-handling",
+    "url": "http://localhost:6030/doc/customer-data-handling"
+  }
+]
 ```
 
 ### 3.2 Semantic Cache Demo — Repeat Query
@@ -304,7 +404,7 @@ $ curl -s -X POST http://localhost/api/v1/query \
   }' | jq '.metadata'
 
 {
-  "model": "deepseek-r1:8b",
+  "model": "deepseek-standard",
   "retrieval_count": 20,
   "cache_hit": true,          ← CACHE HIT!
   "cache_similarity": 0.99,   ← Near-identical query
@@ -375,30 +475,26 @@ data: {"query_id":"qry-0003","total_tokens":156,"latency_ms":2340}
 ### 4.1 Duplicate Document Ingestion
 
 ```
-► Demo: "What if someone uploads the same document twice?"
+► Demo: "What if the same document exists in both Nextcloud and Outline?"
 
-# Upload the same file again
-$ docker run --rm --network ragpipeline_ragpipeline-net \
-    --entrypoint "" minio/mc:latest \
-    sh -c "mc cp /data/data-retention-policy.txt myminio/corporate-docs/"
-
-# Trigger ingestion again
+# Copy an existing Nextcloud file into another folder (same content hash)
+# Then trigger a full crawl of the Nextcloud source again.
 $ curl -s -X POST http://localhost/api/v1/ingest \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"00000000-0000-0000-0000-000000000001","source_id":"src-7a3b-...","mode":"full"}'
+  -d '{"tenant_id":"00000000-0000-0000-0000-000000000001","source_id":"src-nextcloud-...","mode":"full"}'
 
-→ 202 Accepted {ingestion_job_id: "job-0002"}
+→ 202 Accepted {ingestion_job_id: "job-0004"}
 
 # Check results
-$ curl -s http://localhost/api/v1/ingest/job-0002/status
+$ curl -s http://localhost/api/v1/ingest/job-0004/status
 {
   "status": "completed",
-  "total_docs": 6,        ← 6 documents found (5 original + 1 duplicate)
-  "processed_docs": 5,    ← Only 5 processed
+  "total_docs": 1201,     ← 1201 documents found (1200 original + 1 duplicate)
+  "processed_docs": 1200, ← Only 1200 processed
   "failed_docs": 0,
   "skipped_docs": 1,      ← 1 skipped (duplicate detected by content hash)
   "skipped_reasons": [
-    {"doc": "data-retention-policy.txt", "reason": "duplicate_content_hash"}
+    {"doc": "data-retention-policy.pdf", "reason": "duplicate_content_hash"}
   ]
 }
 ```
@@ -412,27 +508,24 @@ the skip reason. Your vector DB stays clean."
 ```
 ► Demo: "Real enterprise data is messy. Corrupt files happen."
 
-# Create a deliberately broken PDF
+# Create a deliberately broken PDF in the Nextcloud Engineering folder
 $ echo "This is not a real PDF" > /tmp/fake.pdf
-
-$ docker run --rm --network ragpipeline_ragpipeline-net \
-    -v /tmp:/data --entrypoint "" minio/mc:latest \
-    sh -c "mc cp /data/fake.pdf myminio/corporate-docs/"
+# (Upload via Nextcloud UI or WebDAV to Engineering/fake.pdf)
 
 $ curl -s -X POST http://localhost/api/v1/ingest \
   -H "Content-Type: application/json" \
-  -d '{"tenant_id":"00000000-0000-0000-0000-000000000001","source_id":"src-7a3b-...","mode":"full"}'
+  -d '{"tenant_id":"00000000-0000-0000-0000-000000000001","source_id":"src-nextcloud-...","mode":"full"}'
 
-$ curl http://localhost/api/v1/ingest/job-0003/status
+$ curl http://localhost/api/v1/ingest/job-0005/status
 {
   "status": "completed",
-  "total_docs": 7,
-  "processed_docs": 5,
+  "total_docs": 1201,
+  "processed_docs": 1200,
   "failed_docs": 1,
-  "skipped_docs": 1,
+  "skipped_docs": 0,
   "errors": [
     {
-      "doc": "fake.pdf",
+      "doc": "Engineering/fake.pdf",
       "error": "PDF parsing failed: invalid PDF header at byte 0",
       "stage": "normalizer",
       "retry_count": 3
@@ -446,16 +539,12 @@ $ curl http://localhost/api/v1/ingest/job-0003/status
 ```
 ► Demo: "What about a document with almost no content?"
 
-# Create a mostly-empty doc
+# Create a mostly-empty doc and upload it to Nextcloud
 $ printf "OK" > /tmp/tiny.txt
-
-$ docker run --rm --network ragpipeline_ragpipeline-net \
-    -v /tmp:/data --entrypoint "" minio/mc:latest \
-    sh -c "mc cp /data/tiny.txt myminio/corporate-docs/"
 
 → Result in job status:
   {
-    "doc": "tiny.txt",
+    "doc": "Engineering/tiny.txt",
     "status": "skipped",
     "reason": "insufficient_content",
     "detail": "Document contains only 2 characters. Minimum: 50 characters."
@@ -564,10 +653,11 @@ $ curl -s -X POST http://localhost/api/v1/query \
 ### 5.4 ACL Enforcement — Cross-Department Access Denied
 
 ```
-► Demo: "Eve from HR tries to read Engineering's incident postmortems."
+► Demo: "Diana from Legal tries to read Engineering's incident postmortems."
 
-# First, as Alice (Engineering admin) — should work
+# First, as Alice (Engineering group) — should work
 $ curl -s -X POST http://localhost/api/v1/query \
+  -H "Authorization: Bearer ${ALICE_TOKEN}" \
   -d '{"tenant_id":"00000000-0000-0000-0000-000000000001",
        "query":"show me the security incident postmortem"}' \
   | jq '.metadata'
@@ -578,9 +668,9 @@ $ curl -s -X POST http://localhost/api/v1/query \
   ...
 }
 
-# Now as Eve (HR viewer, different tenant)
+# Now as Diana (Legal group)
 $ curl -s -X POST http://localhost/api/v1/query \
-  -H "X-User-Id: eve-hr-viewer" \
+  -H "Authorization: Bearer ${DIANA_TOKEN}" \
   -d '{"tenant_id":"00000000-0000-0000-0000-000000000001",
        "query":"show me the security incident postmortem"}'
 
@@ -598,10 +688,11 @@ $ curl -s -X POST http://localhost/api/v1/query \
 }
 ```
 
-**Key message**: "Eve can't read Engineering documents. The Qdrant and
-PostgreSQL ACL pre-filters ensured no restricted chunks were even retrieved;
-the local ACLFilter confirmed the denial. The system doesn't just hide
-restricted content—it explicitly tells you why you can't see it."
+**Key message**: "Diana can't read Engineering documents. Chunks are tagged
+with plain group names (`engineering`, `legal`) at crawl time. The Qdrant
+payload pre-filter and PostgreSQL ACL filter ensure no restricted chunks are
+even retrieved; the local ACLFilter confirms the denial. The system doesn't
+just hide restricted content—it explicitly tells you why you can't see it."
 
 ### 5.5 PII Redaction — Real-Time Demo
 
@@ -667,13 +758,13 @@ Trace waterfall:
 │   ├─ acl_filter       ██████ 85ms   (20 checks)            │
 │   ├─ reranker         ███ 45ms                              │
 │   ├─ litellm_generate ██████████████████████████ 1550ms     │
-│   │  └─ ollama        █████████████████████████ 1530ms      │
+│   │  └─ deepseek-api  █████████████████████████ 1530ms      │
 │   ├─ presidio_redact  ██ 25ms                               │
 │   └─ cache_store      ██ 30ms                               │
 └──────────────────────────────────────────────────────────────┘
 
-► Demo: "Every millisecond accounted for. The bottleneck is Ollama (83% of
-         total latency). This is exactly what we want to know to optimize."
+► Demo: "Every millisecond accounted for. The bottleneck is the DeepSeek API
+         (83% of total latency). This is exactly what we want to know to optimize."
 ```
 
 ### 6.3 Redpanda Console: Message Flow
@@ -696,13 +787,13 @@ Consumer Groups → embedding-group
 
 ## Phase 7: Failure & Recovery (4 min)
 
-### 7.1 LLM Fallback — Kill Ollama
+### 7.1 LLM Fallback — Stop LiteLLM Proxy
 
 ```
-► Demo: "What happens when the LLM goes down?"
+► Demo: "What happens when the LLM gateway goes down?"
 
-# Terminal 1: Kill Ollama
-$ docker stop rag-ollama
+# Terminal 1: Stop the LiteLLM proxy
+$ docker stop rag-litellm
 
 # Terminal 2: Query
 $ curl -s -X POST http://localhost/api/v1/query \
@@ -715,7 +806,7 @@ $ curl -s -X POST http://localhost/api/v1/query \
              The language model service is temporarily unavailable. Please try
              again in a few moments.",
   "metadata": {
-    "model": "deepseek-small",
+    "model": "deepseek-standard",
     "error": "LLM generation failed after 3 attempts",
     "retrieval_count": 20,
     "latency_ms": 62000
@@ -730,8 +821,8 @@ $ curl -s -X POST http://localhost/api/v1/query \
 ### 7.2 Recovery
 
 ```
-# Restart Ollama
-$ docker start rag-ollama && sleep 5
+# Restart LiteLLM
+$ docker start rag-litellm && sleep 5
 
 # Query again
 $ curl -s -X POST http://localhost/api/v1/query \
@@ -741,7 +832,7 @@ $ curl -s -X POST http://localhost/api/v1/query \
 {
   "cache_hit": false,
   "latency_ms": 1850,   ← Back to normal!
-  "model": "deepseek-small"
+  "model": "deepseek-standard"
 }
 
 ► Demo: "Self-healing. No restart needed for any other service. The system
@@ -818,25 +909,27 @@ $ curl -s http://localhost:8300/api/v1/eval/runs/eval-run-001 | jq '.metrics'
 │                RAG PIPELINE POC — DEMO COMPLETE                    │
 │                                                                    │
 │  ✅ 22 services, 1 docker compose up command                      │
-│  ✅ 5 documents → 23 chunks → Qdrant + PostgreSQL (14s)           │
+│  ✅ Nextcloud + Outline → shared ingestion pipeline → Qdrant       │
+│  ✅ zhipu-embedding-2 (1024-d) vectors                            │
 │  ✅ Semantic cache: 40x latency improvement on repeat queries      │
 │  ✅ Streaming: first token in <200ms                              │
 │  ✅ Input guard: 5 injection attempts blocked                     │
-│  ✅ ACL: Cross-tenant access denied (20/20 chunks filtered)        │
+│  ✅ ACL: Cross-group access denied (20/20 chunks filtered)         │
 │  ✅ PII: 2 entities auto-redacted                                 │
 │  ✅ Duplicate: Content hash dedup                                 │
 │  ✅ Corrupt: Graceful error, 3 retries, DLQ                       │
 │  ✅ Empty: Skipped with reason                                    │
 │  ✅ LLM outage: Graceful degradation, 3 retries                   │
 │  ✅ Worker crash: Redpanda offset replay, zero data loss          │
-│  ✅ Full trace: Jaeger waterfall (83% latency = Ollama)           │
+│  ✅ Full trace: Jaeger waterfall (83% latency = DeepSeek API)      │
 │  ✅ Eval: RAGAS scores tracked and comparable                     │
+│  ✅ Clickable citations to Nextcloud files and Outline pages      │
 │                                                                    │
 │  WHAT WASN'T DEMOED (future work):                                │
 │  ◻ Cross-encoder reranker (real model, not heuristic)            │
 │  ◻ Query decomposition (multi-hop)                                │
 │  ◻ Image/table extraction from PDFs                               │
-│  ◻ GPU acceleration (Ollama + embedding on CPU only)              │
+│  ◻ Additional data sources (Gitea, email, etc.)                   │
 │  ◻ Real SSO federation with Okta/Azure AD                        │
 └──────────────────────────────────────────────────────────────────┘
 ```

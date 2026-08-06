@@ -163,7 +163,11 @@ PUT    /api/v1/conversations/{id}/messages/{mid}/feedback  Rate a response
       "title": "Data Retention Policy v3",
       "snippet": "3.5 Email Communications: 3 years.",
       "score": 0.92,
-      "page_number": 4
+      "page_number": 4,
+      "source_type": "nextcloud",
+      "source_ref": "Engineering/policies/retention-policy-v3.pdf",
+      "nextcloud_file_id": "12345",
+      "url": "http://localhost:6032/apps/files/files/12345?dir=/Engineering/policies&openfile=true"
     }
   ],
   "metadata": {
@@ -323,6 +327,33 @@ source card at the bottom.
 │     authorities, and transfer pricing documentation."    │
 │    Relevance: 87%  ·  Page 5  ·  Version 2 (active)     │
 └──────────────────────────────────────────────────────────┘
+```
+
+### Clickable Source Links
+
+Each source card title is a hyperlink that opens the original document in its
+source system. The backend enriches every citation with `source_type`,
+`source_ref`, and source-specific identifiers; the frontend builds the URL.
+
+| Source type | Fields used | URL construction |
+|-------------|-------------|------------------|
+| `nextcloud` | `nextcloud_file_id`, `source_ref` | `http://localhost:6032/apps/files/files/{fileid}?dir={parent_dir}&openfile=true`. If `nextcloud_file_id` is missing, fall back to folder scroll-to: `/apps/files/?dir={dir}&scrollto={filename}`. |
+| `outline` | `url` (from crawl metadata), `source_ref` | Prefer the stored `url` (e.g. `http://localhost:6030/doc/{documentId}`); fall back to `/doc/{source_ref}`. |
+
+Example Nextcloud citation payload returned by the query API:
+
+```json
+{
+  "chunk_id": "chu-001",
+  "doc_id": "doc-retention-v3",
+  "title": "Data Retention Policy v3",
+  "snippet": "3.5 Email Communications: 3 years.",
+  "score": 0.92,
+  "source_type": "nextcloud",
+  "source_ref": "Engineering/policies/retention-policy-v3.pdf",
+  "nextcloud_file_id": "12345",
+  "url": "http://localhost:6032/apps/files/files/12345?dir=/Engineering/policies&openfile=true"
+}
 ```
 
 ---

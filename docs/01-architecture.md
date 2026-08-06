@@ -22,7 +22,7 @@ easy migration to production (Kubernetes, cloud-native).
 ```
 ┌──────────────────────────────────────────────────────────────────┐
 │ L0: DATA SOURCES (Content Platforms)                              │
-│   Outline Wiki (Confluence stand-in) · Gitea (GitHub stand-in)    │
+│   Outline Wiki · Nextcloud · Gitea (GitHub stand-in)              │
 │   MinIO (static file store) · PostgreSQL (structured data)        │
 │                                                                    │
 │ L1: CLIENT                                                        │
@@ -72,7 +72,7 @@ easy migration to production (Kubernetes, cloud-native).
 │  ┌──────────┐  ┌──────────┐  ┌──────────────────┐                │
 │  │ MinIO    │  │ Qdrant   │  │ PostgreSQL 16    │                │
 │  │ Raw docs │  │ Vectors  │  │ Metadata · JSON  │                │
-│  │ (S3 API) │  │ (384d)   │  │ ACL · Registry   │                │
+│  │ (S3 API) │  │ (1024d)  │  │ ACL · Registry   │                │
 │  └──────────┘  └──────────┘  │ pgvector (sparse)│                │
 │                              └──────────────────┘                │
 └──────────────────────────────────────────────────────────────────┘
@@ -123,8 +123,8 @@ Step 3: CHUNK
 
 Step 4: EMBED
   Embedding worker consumes chunked.text
-  → Batch POST to embedding-service (all-MiniLM-L6-v2)
-  → Attach 384d vectors to chunks
+  → Batch POST to embedding-service (default: zhipu-embedding-2)
+  → Attach 1024d vectors to chunks
   → Publish to embeddings.events
 
 Step 5: INDEX

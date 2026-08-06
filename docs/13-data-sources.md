@@ -6,15 +6,16 @@ Three categories based on where the source of truth lives:
 
 | # | Source | Source of Truth | How it enters | Connector |
 |---|--------|----------------|---------------|-----------|
-| 1 | **Outline Wiki** | Outline's PostgreSQL | Webhook (PUSH) + Cron (PULL) | Webhook gateway |
-| 2 | **Gitea** | Gitea's PostgreSQL | Webhook (PUSH) + Cron (PULL) | Webhook gateway |
-| 3 | **SEC 10-K Filings** | **MinIO bucket** (static docs, no live platform) | Connector poll (PULL) | S3/MinIO connector |
+| 1 | **Outline Wiki** | Outline's PostgreSQL | PULL connector (cron / manual trigger) | `outline` connector (Go) |
+| 2 | **Nextcloud** | Nextcloud files | PULL connector (manual trigger) | `nextcloud` connector (Go) |
+| 3 | **Gitea** | Gitea's PostgreSQL | Webhook (PUSH) + Cron (PULL) | Webhook gateway (planned) |
+| 4 | **SEC 10-K Filings** | **MinIO bucket** (static docs, no live platform) | Connector poll (PULL) | S3/MinIO connector |
 
 > **MinIO's role**: Source of truth ONLY for static documents that have no live
-> platform (SEC filings downloaded from the internet). For Outline and Gitea,
-> MinIO stores a **backup copy** of raw content (disaster recovery), NOT the
-> authoritative version. The authoritative version lives in each platform's
-> own database.
+> platform (SEC filings downloaded from the internet). For Outline, Nextcloud,
+> and Gitea, MinIO stores a **backup copy** of raw content (disaster recovery),
+> NOT the authoritative version. The authoritative version lives in each
+> platform's own database.
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
@@ -47,6 +48,119 @@ Three categories based on where the source of truth lives:
 │  └──────────────────────────────────────────────────────────┘  │
 └─────────────────────────────────────────────────────────────────┘
 ```
+
+> **Current implementation status**: Outline and Nextcloud connectors are
+> implemented and tested. Gitea and SEC connectors are design-phase placeholders.
+
+---
+
+## Source 1: Outline Wiki
+
+### Connector: `outline` (Go)
+
+Implemented in `services/ingestion-api/internal/connectors/outline_connector.go`.
+
+### Discovery & Fetch
+- Calls Outline REST API (`collections.list`, `documents.list`, `documents.info`).
+- Pages through all documents in configured collections.
+- Each page becomes one RawDocument with `content_type: text/markdown`.
+
+### Configuration
+```json
+{
+  "source_type": "outline",
+  "name": "Outline Wiki",
+  "config": {
+    "api_base_url": "http://outline:3003",
+    "public_url": "http://localhost:6030",
+    "api_token": "ol_api_...",
+    "collections": {
+      "Engineering": "engineering",
+      "Legal": "legal"
+    }
+  },
+  "pipeline_id": "<optional-uuid>"
+}
+```
+- `api_base_url`: internal Docker URL for API calls.
+- `public_url`: browser-facing URL used for citation links.
+- `collections`: maps Outline collection names to ACL tags.
+
+### ACL Metadata
+Each chunk receives `acl_tags` based on the collection it belongs to:
+- `Engineering` collection → `["engineering"]`
+- `Legal` collection → `["legal"]`
+
+### Document Shape After Extraction
+```json
+{
+  "source_type": "outline",
+  "source_ref": "7d63c37d-87fb-420b-b637-35e846114157",
+  "content_type": "text/markdown",
+  "title": "GDPR Article 99",
+  "metadata": {
+    "acl_tags": ["legal"],
+    "collection_id": "c2e3b8f9-e4aa-4dd1-98f9-51440098f3c0",
+    "collection": "Legal",
+    "url": "http://localhost:6030/doc/gdpr-article-99-WAoXjyw6mD",
+    "classification": "internal"
+  }
+}
+```
+
+### Example Queries This Source Enables
+| Query | Retrieval type |
+|-------|---------------|
+| "What is GDPR Article 99 about?" | Semantic NL question |
+| "Explain Kubernetes Resource Quotas" | Semantic NL question |
+| "Pod Security Admission enforce vs audit vs warn" | Concept lookup |
+
+---
+
+## Source 2: Nextcloud (Implemented)
+
+### Connector: `nextcloud` (Go)
+
+Implemented in `services/ingestion-api/internal/connectors/nextcloud_connector.go`.
+
+### Discovery & Fetch
+- Uses WebDAV to list files under configured group folders.
+- Downloads files via WebDAV `GET`.
+- ACL tag derived from the folder path (e.g. `Engineering/rfc-pdf/` → `engineering`).
+
+### Configuration
+```json
+{
+  "source_type": "nextcloud",
+  "name": "Nextcloud Group Folders",
+  "config": {
+    "base_url": "http://nextcloud:80",
+    "username": "admin",
+    "password": "...",
+    "folders": {
+      "Engineering": "engineering",
+      "Legal": "legal"
+    }
+  }
+}
+```
+
+### Document Shape After Extraction
+```json
+{
+  "source_type": "nextcloud",
+  "source_ref": "Engineering/rfc-pdf/rfc9180.pdf",
+  "content_type": "application/pdf",
+  "title": "rfc9180.pdf",
+  "metadata": {
+    "acl_tags": ["engineering"],
+    "nextcloud_file_id": "2602",
+    "classification": "internal"
+  }
+}
+```
+
+---
 
 ### Why
 Every US public company files 10-K annually. Content is exactly what enterprise
@@ -276,53 +390,56 @@ CREATE INDEX idx_tickets_fts ON support_tickets USING GIN(tsv);
 
 ---
 
-## How the Two Sources Complement Each Other
+## How Implemented Sources Complement Each Other
 
-Real enterprise query that spans both sources:
+Real enterprise query that spans both implemented sources:
 
 ```
-User: "Did we have a critical CloudPlatform outage in Q2 similar to
-       what NVIDIA disclosed in their 10-K risk about cloud dependency?"
+User: "What are our Kubernetes resource quota policies and where are they documented?"
 
 This query pulls from BOTH sources:
-  Source 1 (SEC): NVIDIA 10-K risk factors → "cloud infrastructure dependency"
-  Source 2 (tickets): CloudPlatform critical tickets Q2 → specific incidents
+  Source 1 (Outline Wiki): Engineering collection → concept doc "Resource Quotas"
+  Source 2 (Nextcloud): Engineering/rfc-pdf/ or runbooks → operational policy PDF
 
-The agentic query decomposer would:
-  sub_query_1: search("NVIDIA 10-K risk factors cloud dependency")
-  sub_query_2: search("CloudPlatform critical outage Q2 2026")
-  synthesize: compare and answer
+The hybrid retriever searches the shared `general` vector space:
+  dense: "Resource Quotas" concept from Outline
+  sparse: "quota" / "namespace" / "hard limits" from both sources
+  fusion: RRF merges ranks, deduplicates by chunk_id
 ```
 
 ### BM25 vs Dense Split by Source
 
 | Source | BM25 advantage | Dense advantage |
 |--------|---------------|-----------------|
-| SEC filings | Ticker symbols ("AAPL"), section names ("Risk Factors") | "cloud dependency risk", "supply chain disruption" |
-| Support tickets | Ticket IDs ("TKT-2026-04521"), error codes ("E5001"), product names | "deployment keeps failing", "customers unable to log in" |
+| Outline Wiki | Page titles, exact Kubernetes concept names | "explain resource quotas", "how do quotas work" |
+| Nextcloud files | File names ("rfc9180.pdf"), error codes, section headers | "what is HPKE", "Pod Security Admission policy" |
 
 This is exactly why auto-weight fusion matters — the same query might need different
 alpha values depending on which source it hits.
 
+> **Note**: SEC 10-K and support-ticket sources described below are design-phase
+> placeholders and not yet implemented or seeded.
+
 ---
 
-## Data Volume & Chunking Estimate
+## Data Volume & Chunking Estimate (Implemented Sources)
 
 ```
-Source 1 (SEC 10-K):
-  20 filings × ~80KB text each = 1.6MB raw text
-  × ~15 chunks per filing = ~300 chunks
-  × 5 versions (if all updated) = ~1,500 chunks max
-  Qdrant: ~1,500 × 384d × 4 bytes = ~2.3MB vectors
+Source 1 (Nextcloud):
+  ~1,000 files × ~50KB text each = ~50MB raw text
+  × ~50 chunks per file = ~50,000 chunks
+  Qdrant: ~50,000 × 1024d × 4 bytes = ~200MB vectors
 
-Source 2 (Support Tickets):
-  500 tickets × ~2KB text each = 1MB raw text
-  × ~3 chunks per ticket = ~1,500 chunks
-  × 1 version (tickets don't update, they resolve) = ~1,500 chunks
-  Qdrant: ~1,500 × 384d × 4 bytes = ~2.3MB vectors
+Source 2 (Outline Wiki):
+  ~230 pages × ~15KB text each = ~3.5MB raw text
+  × ~6 chunks per page = ~1,400 chunks
+  Qdrant: ~1,400 × 1024d × 4 bytes = ~5.7MB vectors
 
-Total: ~3,000 chunks, ~4.6MB vectors
+Total: ~51,400 chunks, ~206MB vectors
 ```
+
+> Dimension used in production POC is **1024** (`zhipu-embedding-2`), not 384.
+> Still easily fits on a local 8GB machine.
 
 Easily fits on 8GB local machine. Even with 5 versions of SEC filings, total
 is < 10MB vectors. System overhead is the bottleneck, not data volume.
