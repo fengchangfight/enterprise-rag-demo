@@ -26,6 +26,7 @@ const _pluginjson = /*#__PURE__*/ _interop_require_default(require("../../plugin
 const _env = /*#__PURE__*/ _interop_require_default(require("../env"));
 const _OIDCStrategy = require("./OIDCStrategy");
 const _context = require("../../../../server/context");
+const _sequelize = require("sequelize");
 function _interop_require_default(obj) {
     return obj && obj.__esModule ? obj : {
         default: obj
