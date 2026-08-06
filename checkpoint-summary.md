@@ -23,6 +23,11 @@
   - 直接列出所有 ingestion pipeline，默认 pipeline 标注 `★ default`。
   - 新增/编辑 source 时，若未指定 `pipeline_id` 则自动选中租户默认 ingestion pipeline。
   - `buildSourcePayload()` 始终显式带上 `pipeline_id`，避免“隐式默认”带来的困惑。
+- 数据源 add/edit 表单改为 **popup modal**：
+  - 不再内嵌在 Data Sources 卡片下方，点击 `+ Add source` 或 `Edit` 弹出居中窗口。
+  - Modal header 显示当前 source type badge（Nextcloud / Outline wiki）。
+  - 切换 Type 时 header subtitle、badge、字段组、映射标签同步变化。
+  - 支持点击 overlay、按 Escape、点 ×/Cancel 关闭 modal。
 - `testSourceConnection()` 增加按 source type 的必填项校验：
   - Nextcloud：Base URL、Username、Password 必填。
   - Outline：API Base URL、API Token 必填。

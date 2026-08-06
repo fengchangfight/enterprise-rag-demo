@@ -40,7 +40,6 @@ tr:last-child td{border-bottom:none}
 .test-result{font-size:12px;font-weight:600}
 .test-result.ok{color:#2e7d32}
 .test-result.fail{color:#c62828}
-#source-form{display:none;border-top:1px solid #f0f0f0;margin-top:14px;padding-top:16px}
 .mapping-row{display:flex;gap:8px;margin-bottom:8px;align-items:center}
 .mapping-row input{flex:1;padding:7px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
 .mapping-row .arrow{color:#999;font-size:13px}
@@ -58,6 +57,16 @@ tr:last-child td{border-bottom:none}
 .job-card .error-log{margin-top:8px;background:#0d1117;color:#f85149;border-radius:6px;padding:10px 12px;font-size:11px;font-family:"JetBrains Mono","Fira Code",monospace;max-height:140px;overflow:auto;white-space:pre-wrap}
 .json-view{background:#1a1a2e;color:#dfe6f3;border-radius:8px;padding:14px 16px;font-size:12px;font-family:"JetBrains Mono","Fira Code",monospace;overflow:auto;max-height:320px;white-space:pre}
 .json-edit{width:100%;min-height:220px;background:#fbfcff;border:1px solid #ddd;border-radius:8px;padding:12px 14px;font-size:12px;font-family:"JetBrains Mono","Fira Code",monospace;resize:vertical}
+.modal-overlay{position:fixed;top:0;left:0;right:0;bottom:0;background:rgba(26,26,46,.55);display:none;align-items:center;justify-content:center;z-index:1000;padding:20px}
+.modal-overlay.show{display:flex}
+.modal-card{background:#fff;border-radius:12px;width:100%;max-width:720px;max-height:90vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.modal-header{background:#1a1a2e;color:#fff;padding:16px 24px;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.modal-header .modal-title{font-size:16px;font-weight:600}
+.modal-header .modal-subtitle{font-size:12px;color:#aaa;margin-top:2px}
+.modal-header .close{background:none;border:none;color:#fff;font-size:22px;cursor:pointer;line-height:1;padding:0 4px}
+.modal-body{padding:24px}
+.modal-footer{padding:16px 24px;border-top:1px solid #f0f0f0;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.type-badge{display:inline-flex;align-items:center;gap:6px;background:rgba(108,92,231,.15);color:#6c5ce7;padding:3px 10px;border-radius:12px;font-size:12px;font-weight:600}
 .toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
 .toolbar select{padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
 .muted{color:#888;font-size:12px}
@@ -158,47 +167,6 @@ details.json-details .json-view{margin-top:8px}
       <tbody id="sources-body"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody>
     </table>
 
-    <!-- Collapsible add/edit form — one form serves both modes (see sourceForm state) -->
-    <div id="source-form" style="display:none">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 14px">
-        <div class="section-title" style="margin:0;padding:0" id="source-form-title">Add source</div>
-        <button class="btn secondary sm" onclick="closeSourceForm()">Collapse ×</button>
-      </div>
-      <div class="form-grid">
-        <div class="field"><label>Type</label><select id="nc-type" onchange="onSourceTypeChange()">
-          <option value="nextcloud">Nextcloud (WebDAV)</option>
-          <option value="outline">Outline wiki</option>
-        </select></div>
-        <div class="field"><label>Name</label><input id="nc-name">
-          <div class="field-error" id="nc-name-error">A source with this name already exists</div>
-        </div>
-        <!-- Nextcloud-specific fields -->
-        <div id="nc-fields-nextcloud" class="form-grid" style="grid-column:1/-1">
-          <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
-          <div class="field"><label>Username</label><input id="nc-username"></div>
-          <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
-        </div>
-        <!-- Outline-specific fields -->
-        <div id="nc-fields-outline" class="form-grid" style="grid-column:1/-1;display:none">
-          <div class="field"><label>API Base URL</label><input id="ol-api-base-url" placeholder="http://outline:3003"></div>
-          <div class="field"><label>Public URL</label><input id="ol-public-url" placeholder="http://localhost:6030"></div>
-          <div class="field"><label>API Token</label><input id="ol-api-token" type="password"></div>
-        </div>
-        <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"></select></div>
-      </div>
-      <div class="field" style="margin-bottom:8px"><label id="mapping-label">Folder → classification mapping</label></div>
-      <div id="mapping-editor"></div>
-      <div class="toolbar" style="margin-top:4px">
-        <button class="btn secondary sm" id="mapping-add-btn" onclick="addMappingRow();markTestStale()">+ Add folder</button>
-        <button class="btn secondary sm" id="nc-test-btn" onclick="testSourceConnection()">Test connection</button>
-        <span id="nc-test-result" class="test-result"></span>
-      </div>
-      <div class="toolbar" style="margin:4px 0 0">
-        <button class="btn" id="nc-save-btn" onclick="saveSource()">Register source</button>
-        <button class="btn secondary" id="nc-cancel-btn" style="display:none" onclick="cancelEdit()">Cancel</button>
-        <span class="muted" id="nc-save-hint">Run Test connection successfully before saving.</span>
-      </div>
-    </div>
   </div>
 
   <!-- ── Ingestion Jobs ── -->
@@ -250,6 +218,60 @@ details.json-details .json-view{margin-top:8px}
     <div id="strategy-modules"><div class="empty">Loading…</div></div>
   </div>
 
+</div>
+
+<!-- ── Source Add/Edit Modal ── -->
+<div id="source-modal" class="modal-overlay" onclick="if(event.target===this) closeSourceForm()">
+  <div class="modal-card">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="source-modal-title">Add data source</div>
+        <div class="modal-subtitle" id="source-modal-subtitle">Configure connection and access mapping</div>
+      </div>
+      <button class="close" onclick="closeSourceForm()">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div class="form-grid">
+        <div class="field"><label>Type</label><select id="nc-type" onchange="onSourceTypeChange()">
+          <option value="nextcloud">Nextcloud (WebDAV)</option>
+          <option value="outline">Outline wiki</option>
+        </select></div>
+        <div class="field"><label>Name</label><input id="nc-name">
+          <div class="field-error" id="nc-name-error">A source with this name already exists</div>
+        </div>
+        <!-- Nextcloud-specific fields -->
+        <div id="nc-fields-nextcloud" class="form-grid" style="grid-column:1/-1">
+          <div class="field"><label>Base URL</label><input id="nc-base-url"></div>
+          <div class="field"><label>Username</label><input id="nc-username"></div>
+          <div class="field"><label>Password</label><input id="nc-password" type="password"></div>
+        </div>
+        <!-- Outline-specific fields -->
+        <div id="nc-fields-outline" class="form-grid" style="grid-column:1/-1;display:none">
+          <div class="field"><label>API Base URL</label><input id="ol-api-base-url" placeholder="http://outline:3003"></div>
+          <div class="field"><label>Public URL</label><input id="ol-public-url" placeholder="http://localhost:6030"></div>
+          <div class="field"><label>API Token</label><input id="ol-api-token" type="password"></div>
+        </div>
+        <div class="field" style="grid-column:1/-1"><label>Ingestion pipeline</label><select id="nc-pipeline"></select></div>
+      </div>
+      <div class="field" style="margin-bottom:8px"><label id="mapping-label">Folder → classification mapping</label></div>
+      <div id="mapping-editor"></div>
+      <div class="toolbar" style="margin-top:4px">
+        <button class="btn secondary sm" id="mapping-add-btn" onclick="addMappingRow();markTestStale()">+ Add folder</button>
+        <button class="btn secondary sm" id="nc-test-btn" onclick="testSourceConnection()">Test connection</button>
+        <span id="nc-test-result" class="test-result"></span>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <div>
+        <span class="type-badge" id="source-type-badge">Nextcloud</span>
+        <span class="muted" id="nc-save-hint" style="margin-left:10px">Run Test connection successfully before saving.</span>
+      </div>
+      <div>
+        <button class="btn secondary" id="nc-cancel-btn" onclick="cancelEdit()">Cancel</button>
+        <button class="btn" id="nc-save-btn" onclick="saveSource()" style="margin-left:8px">Register source</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <footer>AcmeCorp Internal Portal &copy; 2026 — For authorized personnel only</footer>
@@ -521,9 +543,9 @@ function addMappingRow(key, value) {
   document.getElementById('mapping-editor').appendChild(row);
 }
 function toggleSourceForm() {
-  var form = document.getElementById('source-form');
-  if (form.style.display !== 'none' && sourceForm.mode === 'add') {
-    form.style.display = 'none';   // click again to collapse
+  var modal = document.getElementById('source-modal');
+  if (modal.classList.contains('show') && sourceForm.mode === 'add') {
+    closeSourceForm();
     return;
   }
   resetSourceForm('add', null);
@@ -533,8 +555,6 @@ function resetSourceForm(mode, source) {
   sourceForm.editingId = source ? (source.id || source.source_id) : null;
   sourceForm.testPassed = false;
   var cfg = (source && source.config) || {};
-  document.getElementById('source-form-title').textContent =
-    mode === 'edit' ? 'Edit source: ' + (source.name || '') : 'Add source';
   var typeSel = document.getElementById('nc-type');
   typeSel.value = (source && source.source_type) || 'nextcloud';
   typeSel.disabled = mode === 'edit';  // source_type is immutable after registration
@@ -562,13 +582,29 @@ function resetSourceForm(mode, source) {
   onSourceTypeChange();
   hideNameError();
   setTestResult('', '');
-  document.getElementById('nc-cancel-btn').style.display = mode === 'edit' ? '' : 'none';
   document.getElementById('nc-save-btn').textContent = mode === 'edit' ? 'Save changes' : 'Register source';
   updateSaveButton();
-  document.getElementById('source-form').style.display = 'block';
+  openSourceModal(mode, source);
+}
+function openSourceModal(mode, source) {
+  var isOutline = document.getElementById('nc-type').value === 'outline';
+  var typeLabel = isOutline ? 'Outline wiki' : 'Nextcloud (WebDAV)';
+  document.getElementById('source-modal-title').textContent =
+    mode === 'edit' ? 'Edit data source: ' + (source ? source.name : '') : 'Add data source';
+  document.getElementById('source-modal-subtitle').textContent =
+    mode === 'edit' ? typeLabel + ' — update connection and access mapping' : 'Choose a source type and configure it';
+  document.getElementById('source-type-badge').textContent = typeLabel;
+  document.getElementById('source-modal').classList.add('show');
+}
+function closeSourceForm() {
+  document.getElementById('source-modal').classList.remove('show');
+  sourceForm.mode = 'add';
+  sourceForm.editingId = null;
+  sourceForm.testPassed = false;
 }
 function onSourceTypeChange() {
   var isOutline = document.getElementById('nc-type').value === 'outline';
+  var typeLabel = isOutline ? 'Outline wiki' : 'Nextcloud (WebDAV)';
   document.getElementById('nc-fields-nextcloud').style.display = isOutline ? 'none' : '';
   document.getElementById('nc-fields-outline').style.display = isOutline ? '' : 'none';
   document.getElementById('mapping-label').textContent = isOutline
@@ -581,6 +617,11 @@ function onSourceTypeChange() {
     row.querySelector('.m-key').placeholder = isOutline ? 'Collection (e.g. Engineering)' : 'Folder (e.g. Engineering)';
     row.querySelector('.m-value').placeholder = isOutline ? 'ACL tag (e.g. engineering)' : 'classification (e.g. engineering)';
   });
+  // Keep modal header badge/subtitle in sync when adding a source.
+  if (sourceForm.mode === 'add') {
+    document.getElementById('source-type-badge').textContent = typeLabel;
+    document.getElementById('source-modal-subtitle').textContent = 'Configure ' + typeLabel + ' connection and access mapping';
+  }
   markTestStale();
 }
 function editSource(id) {
@@ -590,16 +631,9 @@ function editSource(id) {
   }
   if (!s) { showError('Source not found in the loaded list — refresh and try again.'); return; }
   resetSourceForm('edit', s);
-  document.getElementById('source-form').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
 function cancelEdit() {
-  closeSourceForm();   // abandon the edit and collapse the form entirely
-}
-function closeSourceForm() {
-  document.getElementById('source-form').style.display = 'none';
-  sourceForm.mode = 'add';
-  sourceForm.editingId = null;
-  sourceForm.testPassed = false;
+  closeSourceForm();   // close the modal
 }
 // Any change to the form invalidates a previous successful test (and clears
 // a stale duplicate-name error once the user edits something).
@@ -711,7 +745,7 @@ async function saveSource() {
       body.source_type = document.getElementById('nc-type').value;
       await api('POST', '/sources', body);
     }
-    document.getElementById('source-form').style.display = 'none';
+    closeSourceForm();
     loadSources();
   } catch (e) {
     if (e.status === 409) showNameError();   // duplicate type+name: inline error under the name field
@@ -1836,7 +1870,13 @@ keycloak.onTokenExpired = function() {
 
 // ── Init ──
 // Any edit inside the source form invalidates a previous successful test.
-document.getElementById('source-form').addEventListener('input', markTestStale);
+document.getElementById('source-modal').addEventListener('input', markTestStale);
+// Close the source modal with Escape.
+document.addEventListener('keydown', function(e) {
+  if (e.key === 'Escape' && document.getElementById('source-modal').classList.contains('show')) {
+    closeSourceForm();
+  }
+});
 keycloak.init({
   onLoad: 'login-required',
   checkLoginIframe: false,
