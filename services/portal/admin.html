@@ -128,7 +128,7 @@ details.json-details .json-view{margin-top:8px}
   <div class="logo">Acme<span>Corp</span> — RAG Admin</div>
   <div class="tenant">
     <a class="home" href="/">← Portal</a>
-    <a class="home" href="/qdrant-explorer.html">Qdrant</a>
+    <a class="home" id="link-qdrant-explorer" href="/qdrant-explorer.html">Qdrant</a>
     <label>tenant</label>
     <span class="tenant-readonly" id="tenant-display">—</span>
   </div>
@@ -284,6 +284,7 @@ details.json-details .json-view{margin-top:8px}
 
 <footer>AcmeCorp Internal Portal &copy; 2026 — For authorized personnel only</footer>
 
+<script src="/config.js"></script>
 <script src="/js/keycloak.js"></script>
 <script>
 // API base: same-origin relative paths routed through the Traefik gateway
@@ -576,7 +577,7 @@ function resetSourceForm(mode, source) {
   pw.placeholder = mode === 'edit' ? '(unchanged)' : '';
   // Outline fields (use connector defaults when not present in stored config)
   document.getElementById('ol-api-base-url').value = (source && isOutline ? (cfg.api_base_url || '') : '') || 'http://outline:3003';
-  document.getElementById('ol-public-url').value = (source && isOutline ? (cfg.public_url || '') : '') || 'http://localhost:6030';
+  document.getElementById('ol-public-url').value = (source && isOutline ? (cfg.public_url || '') : '') || (window.RAG ? RAG.outline : 'http://localhost:6030');
   var olToken = document.getElementById('ol-api-token');
   olToken.value = '';
   olToken.placeholder = mode === 'edit' ? '(unchanged)' : '';

@@ -119,166 +119,31 @@ MINIO_ROOT_PASSWORD=<random-32-char>
 KEYCLOAK_ADMIN_PASSWORD=<random-32-char>
 ```
 
-### Step 2: Production Compose File
+### Step 2: Deploy
 
-Create `infrastructure/docker-compose.prod.yml`:
+Both `docker-compose.prod.yml` and `traefik/dynamic.yml` are already in the repo.
+No manual file creation needed.
 
-```yaml
-# Override for cloud deployment — subdomain routing + Let's Encrypt.
-# Use together with docker-compose.yml:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+```bash
+# Copy data from local (optional — skip for fresh install)
+rsync -avz ./data/ user@cloud-host:/opt/ragpipeline/data/
 
-services:
-  traefik:
-    ports:
-      - "80:80"
-      - "443:443"
-    command:
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.websecure.address=:443
-      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:-admin@demo.com}
-      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
-      - --providers.file.filename=/etc/traefik/dynamic.yml
-    volumes:
-      - ./letsencrypt:/letsencrypt
+# Start (DOMAIN and LETSENCRYPT_EMAIL are read from .env automatically)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
-  # ── Frontend services exposed via subdomains ──
-
-  chat-ui:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.chat-ui.rule=Host(`copilot.${DOMAIN}`)"
-      - "traefik.http.routers.chat-ui.entrypoints=websecure"
-      - "traefik.http.routers.chat-ui.tls.certresolver=letsencrypt"
-
-  portal:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.portal.rule=Host(`portal.${DOMAIN}`) || Host(`admin.${DOMAIN}`)"
-      - "traefik.http.routers.portal.entrypoints=websecure"
-      - "traefik.http.routers.portal.tls.certresolver=letsencrypt"
-
-  outline:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.outline.rule=Host(`outline.${DOMAIN}`)"
-      - "traefik.http.routers.outline.entrypoints=websecure"
-      - "traefik.http.routers.outline.tls.certresolver=letsencrypt"
-    environment:
-      URL: https://outline.${DOMAIN}
-
-  nextcloud:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.nextcloud.rule=Host(`nextcloud.${DOMAIN}`)"
-      - "traefik.http.routers.nextcloud.entrypoints=websecure"
-      - "traefik.http.routers.nextcloud.tls.certresolver=letsencrypt"
-
-  gitea:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.gitea.rule=Host(`gitea.${DOMAIN}`)"
-      - "traefik.http.routers.gitea.entrypoints=websecure"
-      - "traefik.http.routers.gitea.tls.certresolver=letsencrypt"
-
-  adminer:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.adminer.rule=Host(`adminer.${DOMAIN}`)"
-      - "traefik.http.routers.adminer.entrypoints=websecure"
-      - "traefik.http.routers.adminer.tls.certresolver=letsencrypt"
-
-  # ── Keycloak behind Traefik (OAuth callback URLs must match) ──
-  keycloak:
-    labels:
-      - "traefik.enable=true"
-      - "traefik.http.routers.keycloak.rule=Host(`portal.${DOMAIN}`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`))"
-      - "traefik.http.routers.keycloak.entrypoints=websecure"
-      - "traefik.http.routers.keycloak.tls.certresolver=letsencrypt"
-    environment:
-      KC_HOSTNAME: portal.${DOMAIN}
-      KC_HOSTNAME_ADMIN: portal.${DOMAIN}
+# Verify
+curl https://portal.junshituan.com/health
 ```
 
-### Step 3: Production Traefik Routes
+### Step 3: Portal Configuration
 
-Create `infrastructure/traefik/dynamic.prod.yml`:
+Zero manual edits. `config.js` auto-detects environment:
+- **Localhost**: services at `localhost:PORT`
+- **Cloud**: services at `SERVICE.junshituan.com`
 
-```yaml
-# Same as dynamic.yml but with production API routes.
-# The portal routes remain unchanged — Traefik path-based routing handles /api/v1/*.
-http:
-  routers:
-    ingestion-api:
-      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
-      service: ingestion-api
-      entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
+All three portal pages (`index.html`, `admin.html`, `qdrant-explorer.html`) include `config.js` and use `window.RAG.*` for URLs. No per-environment file changes needed.
 
-    query-api:
-      rule: "PathPrefix(`/api/v1/query`)"
-      service: query-api
-      entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-
-    chat-api:
-      rule: "PathPrefix(`/api/v1/chat`)"
-      service: query-api
-      entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-
-    management-api:
-      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
-      service: management-api
-      entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-
-  services:
-    ingestion-api:
-      loadBalancer:
-        servers:
-          - url: http://ingestion-api:8100
-    query-api:
-      loadBalancer:
-        servers:
-          - url: http://query-api:8200
-    management-api:
-      loadBalancer:
-        servers:
-          - url: http://management-api:8300
-```
-
-### Step 4: Portal Configuration
-
-Portal pages (`index.html`, `admin.html`, `qdrant-explorer.html`) reference links to data sources and APIs. For production, update these URLs in `services/portal/`:
-
-| Localhost | Production |
-|-----------|------------|
-| `http://localhost:6030` | `https://outline.demo.com` |
-| `http://localhost:6031` | `https://gitea.demo.com` |
-| `http://localhost:6032` | `https://nextcloud.demo.com` |
-| `http://localhost:6024` | `https://adminer.demo.com` |
-| `http://localhost:6003` (Qdrant) | `https://portal.demo.com/qdrant-explorer.html` (API proxy) |
-
-The Qdrant Explorer page calls Qdrant directly — for production, add a Traefik route:
-```yaml
-qdrant-api:
-  rule: "Host(`portal.${DOMAIN}`) && PathPrefix(`/qdrant-api`)"
-  service: qdrant
-  middlewares: ["qdrant-strip"]
-qdrant-strip:
-  stripPrefix:
-    prefixes: ["/qdrant-api"]
-```
-Then update `qdrant-explorer.html` default Qdrant URL to `/qdrant-api`.
-
-### Step 5: Keycloak Realm Update
+### Step 4: Keycloak Realm Update
 
 Keycloak OAuth redirect URIs must match production URLs. After first start, update in Keycloak Admin (`https://portal.demo.com/admin/acmecorp/console`):
 
@@ -288,7 +153,7 @@ For each client (`portal`, `rag-api`, `rag-ui`):
 
 Or export realm with `KEYCLOAK_FRONTEND_URL=https://portal.demo.com` and re-import.
 
-### Step 6: Data Source Configuration
+### Step 5: Data Source Configuration
 
 After deployment, register data sources with production URLs:
 
@@ -318,23 +183,6 @@ After deployment, register data sources with production URLs:
     "collections": {"Engineering": "engineering", "Legal": "legal"}
   }
 }
-```
-
-### Step 7: Deploy
-
-```bash
-# Copy data from local
-rsync -avz ./data/ user@cloud-host:/opt/ragpipeline/data/
-
-# Start with production overlay
-docker compose \
-  -f infrastructure/docker-compose.yml \
-  -f infrastructure/docker-compose.prod.yml \
-  up -d
-
-# Verify
-curl https://portal.demo.com/health
-curl https://copilot.demo.com/
 ```
 
 ### Service URLs (Production — junshituan.com)
@@ -373,7 +221,6 @@ All HTTPS via Let's Encrypt. Traefik auto-renews certs.
 **Ports**: Cloud host needs ports 80 and 443 open (firewall/security group).
 
 **Data copy**: `./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy the entire directory for a complete migration of users, docs, vectors, and configurations.
-```
 
 ## Pre-Seeded Users
 

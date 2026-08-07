@@ -2,14 +2,13 @@
 # Merges: existing nginx services + RAG pipeline → Traefik unified gateway.
 #
 # Usage:
-#   export DOMAIN=junshituan.com
-#   export LETSENCRYPT_EMAIL=admin@junshituan.com
+#   # Set DOMAIN and LETSENCRYPT_EMAIL in infrastructure/.env
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
 # Before starting:
 #   1. systemctl stop nginx && systemctl disable nginx
 #   2. DNS: *.junshituan.com → cloud host IP
-#   3. Copy ./data/ from local to cloud host
+#   3. Copy ./data/ from local to cloud host (optional)
 #   4. Edit infrastructure/.env with real API keys
 #
 # What this replaces:

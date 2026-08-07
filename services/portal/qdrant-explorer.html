@@ -82,7 +82,7 @@ tr:last-child td{border-bottom:none}
 <div class="card">
   <div class="toolbar">
     <span class="muted">Qdrant:</span>
-    <input id="qdrant-url" value="http://localhost:6003">
+    <input id="qdrant-url">
     <button class="btn sm" onclick="loadCollections()">Connect</button>
     <button class="btn secondary sm" onclick="loadCollections()">Refresh</button>
     <span class="muted" id="conn-status"></span>
@@ -109,6 +109,7 @@ tr:last-child td{border-bottom:none}
 
 </div>
 
+<script src="/config.js"></script>
 <script src="/js/keycloak.js"></script>
 <script>
 // ── Auth ──
@@ -150,6 +151,7 @@ keycloak.onTokenExpired = function() {
 };
 
 // ── Qdrant Explorer ──
+document.getElementById('qdrant-url').value = window.RAG ? window.RAG.qdrantAPI : 'http://localhost:6003';
 var baseURL = document.getElementById('qdrant-url').value.replace(/\/+$/, '');
 var currentCollection = '';
 

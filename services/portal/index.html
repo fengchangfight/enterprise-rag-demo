@@ -121,7 +121,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica N
 <div class="container" id="app-container" style="display:none">
 
   <!-- ── Copilot ── -->
-  <a href="/copilot" class="copilot-hero">
+  <a id="link-copilot" href="/copilot" class="copilot-hero">
     <div class="c-icon">◆</div>
     <div class="c-body">
       <h2>Copilot — AI 知识助手</h2>
@@ -134,17 +134,17 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica N
   <!-- ── Data Sources ── -->
   <div class="section-header"><div class="line"></div><span class="label" id="sec-ds">已接入数据源</span><div class="line"></div></div>
   <div class="ds-grid">
-    <a href="http://localhost:6030" class="ds-card" target="_blank">
+    <a id="link-outline" href="#" class="ds-card" target="_blank">
       <div class="ds-icon outline">W</div>
       <div class="ds-info"><h3>Outline Wiki</h3><p id="desc-outline">团队知识库 — 政策、运维手册、工程文档、法律参考</p></div>
       <span class="ds-arrow">→</span>
     </a>
-    <a href="http://localhost:6031" class="ds-card" target="_blank">
+    <a id="link-gitea" href="#" class="ds-card" target="_blank">
       <div class="ds-icon gitea">G</div>
       <div class="ds-info"><h3>Gitea</h3><p id="desc-gitea">代码仓库、Issue 追踪、Pull Request 与项目 Wiki</p></div>
       <span class="ds-arrow">→</span>
     </a>
-    <a href="http://localhost:6032" class="ds-card" target="_blank">
+    <a id="link-nextcloud" href="#" class="ds-card" target="_blank">
       <div class="ds-icon nextcloud">N</div>
       <div class="ds-info"><h3>Nextcloud</h3><p id="desc-nextcloud">企业文件同步与共享 — 文档、表格、PDF</p></div>
       <span class="ds-arrow">→</span>
@@ -154,11 +154,11 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica N
   <!-- ── Infrastructure ── -->
   <div class="section-header"><div class="line"></div><span class="label" id="sec-infra">基础设施</span><div class="line"></div></div>
   <div class="tool-grid">
-    <a href="http://localhost:6005" class="tool-card" target="_blank"><div class="t-icon teal">S3</div><div class="t-info"><h3>MinIO</h3><span id="desc-minio">对象存储</span></div></a>
-    <a href="http://localhost:6024" class="tool-card" target="_blank"><div class="t-icon blue">DB</div><div class="t-info"><h3>Adminer</h3><span id="desc-adminer">PostgreSQL 浏览器</span></div></a>
-    <a href="http://localhost:6009" class="tool-card" target="_blank"><div class="t-icon amber">MQ</div><div class="t-info"><h3>Redpanda Console</h3><span id="desc-redpanda">Kafka 消息监控</span></div></a>
-    <a href="http://localhost:6020" class="tool-card" target="_blank"><div class="t-icon red">G</div><div class="t-info"><h3>Grafana</h3><span id="desc-grafana">指标与仪表盘</span></div></a>
-    <a href="http://localhost:6021" class="tool-card" target="_blank"><div class="t-icon purple">J</div><div class="t-info"><h3>Jaeger</h3><span id="desc-jaeger">分布式链路追踪</span></div></a>
+    <a id="link-minio" href="#" class="tool-card" target="_blank"><div class="t-icon teal">S3</div><div class="t-info"><h3>MinIO</h3><span id="desc-minio">对象存储</span></div></a>
+    <a id="link-adminer" href="#" class="tool-card" target="_blank"><div class="t-icon blue">DB</div><div class="t-info"><h3>Adminer</h3><span id="desc-adminer">PostgreSQL 浏览器</span></div></a>
+    <a id="link-redpanda" href="#" class="tool-card" target="_blank"><div class="t-icon amber">MQ</div><div class="t-info"><h3>Redpanda Console</h3><span id="desc-redpanda">Kafka 消息监控</span></div></a>
+    <a id="link-grafana" href="#" class="tool-card" target="_blank"><div class="t-icon red">G</div><div class="t-info"><h3>Grafana</h3><span id="desc-grafana">指标与仪表盘</span></div></a>
+    <a id="link-jaeger" href="#" class="tool-card" target="_blank"><div class="t-icon purple">J</div><div class="t-info"><h3>Jaeger</h3><span id="desc-jaeger">分布式链路追踪</span></div></a>
   </div>
 
   <!-- ── Administration ── -->
@@ -173,6 +173,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica N
 
 <div class="footer" id="footer">Acme<span>Corp</span> 企业 RAG 平台 &copy; 2026 — 仅限授权人员使用</div>
 
+<script src="/config.js"></script>
 <script src="/js/keycloak.js"></script>
 <script>
 // ── i18n ──
@@ -343,9 +344,28 @@ applyTranslations();
     sub.textContent = email + (dept ? '  ·  ' + dept : '') + '  —  ' + (lang === 'zh' ? 'AI 驱动的知识检索，尽在指尖' : 'AI-powered knowledge retrieval at your fingertips');
     sub.dataset.i18nDone = '1';
     document.getElementById('app-container').style.display = 'block';
+    initLinks();
     // re-apply translations (logout button text etc)
     applyTranslations();
     fetchStats();
+  }
+
+  function initLinks() {
+    var links = {
+      'link-copilot':   RAG.copilot,
+      'link-outline':   RAG.outline,
+      'link-gitea':     RAG.gitea,
+      'link-nextcloud': RAG.nextcloud,
+      'link-adminer':   RAG.adminer,
+      'link-minio':     RAG.isLocal ? 'http://localhost:6005' : '#',
+      'link-redpanda':  RAG.isLocal ? 'http://localhost:6009' : '#',
+      'link-grafana':   RAG.grafana,
+      'link-jaeger':    RAG.isLocal ? 'http://localhost:6021' : '#',
+    };
+    Object.keys(links).forEach(function(id) {
+      var el = document.getElementById(id);
+      if (el) el.href = links[id];
+    });
   }
 
   keycloak.init({
@@ -357,6 +377,7 @@ applyTranslations();
     document.getElementById('user-info').innerHTML = '<span style="color:#ff6b6b">' + t('ssoDown') + '</span>';
     document.getElementById('sub').textContent = t('ssoDownSub');
     document.getElementById('app-container').style.display = 'block';
+    initLinks();
   });
 })();
 </script>
