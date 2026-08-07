@@ -27,7 +27,31 @@ docker compose -f infrastructure/docker-compose.yml up -d
 open http://localhost:6013
 ```
 
-## Cloud Deployment (demo.com)
+## Cloud Deployment
+
+### If You Already Have Nginx
+
+**Step 0: Stop nginx**
+
+```bash
+systemctl stop nginx
+systemctl disable nginx
+```
+
+Traefik replaces nginx entirely: SSL via Let's Encrypt (auto), routing via YAML, static files via Docker. No certbot cron needed.
+
+**Existing nginx → Traefik migration:**
+
+| nginx | Traefik |
+|-------|---------|
+| `server_name www.junshituan.com; location / { proxy_pass :3000; }` | `Host(www...)` → `host.docker.internal:3000` |
+| `server_name www.junshituan.com; location /api/ { proxy_pass :8000; }` | `Host(www...) && PathPrefix(/api/)` → `host.docker.internal:8000` |
+| `server_name pgweb.junshituan.com; proxy_pass :8865;` | `Host(pgweb...)` → `host.docker.internal:8865` |
+| `server_name attu.junshituan.com; proxy_pass :8001;` | `Host(attu...)` → `host.docker.internal:8001` |
+| `ssl_certificate .../letsencrypt/live/...` + certbot cron | Traefik ACME auto |
+| `add_header X-Content-Type-Options nosniff;` | Traefik `secure-headers` middleware |
+
+All existing routes are in `infrastructure/traefik/dynamic.yml`. RAG routes added alongside — no conflict.
 
 ### DNS Setup
 
@@ -313,19 +337,25 @@ curl https://portal.demo.com/health
 curl https://copilot.demo.com/
 ```
 
-### Service URLs (Production)
+### Service URLs (Production — junshituan.com)
 
-| Service | URL |
-|---------|-----|
-| Portal | `https://portal.demo.com` |
-| Copilot | `https://copilot.demo.com` |
-| RAG Admin | `https://portal.demo.com/admin.html` |
-| Qdrant Explorer | `https://portal.demo.com/qdrant-explorer.html` |
-| Outline Wiki | `https://outline.demo.com` |
-| Nextcloud | `https://nextcloud.demo.com` |
-| Gitea | `https://gitea.demo.com` |
-| Adminer | `https://adminer.demo.com` |
-| Keycloak Admin | `https://portal.demo.com/admin/acmecorp/console` |
+| Service | URL | Backend |
+|---------|-----|---------|
+| **Existing** | | |
+| Frontend | `https://www.junshituan.com` | host:3000 |
+| API | `https://www.junshituan.com/api/` | host:8000 |
+| PGWeb | `https://pgweb.junshituan.com` | host:8865 |
+| Attu | `https://attu.junshituan.com` | host:8001 |
+| **RAG (new)** | | |
+| Portal | `https://portal.junshituan.com` | Docker |
+| Copilot | `https://copilot.junshituan.com` | Docker |
+| RAG Admin | `https://portal.junshituan.com/admin.html` | Docker |
+| Qdrant Explorer | `https://portal.junshituan.com/qdrant-explorer.html` | Docker |
+| Outline Wiki | `https://outline.junshituan.com` | Docker |
+| Nextcloud | `https://nextcloud.junshituan.com` | Docker |
+| Gitea | `https://gitea.junshituan.com` | Docker |
+| Adminer | `https://adminer.junshituan.com` | Docker |
+| Keycloak | `https://portal.junshituan.com/realms/...` | Docker |
 
 All HTTPS via Let's Encrypt. Traefik auto-renews certs.
 

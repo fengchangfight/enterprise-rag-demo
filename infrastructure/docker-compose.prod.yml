@@ -1,16 +1,21 @@
-# ── Cloud Demo overlay ───────────────────────────────────────────────────────
-# Simple cloud deployment: same services as local, but with subdomain routing
-# and Let's Encrypt SSL via Traefik.
+# ── Cloud Deployment Overlay ──────────────────────────────────────────────────
+# Merges: existing nginx services + RAG pipeline → Traefik unified gateway.
 #
 # Usage:
-#   export DOMAIN=demo.com
-#   export LETSENCRYPT_EMAIL=admin@demo.com
+#   export DOMAIN=junshituan.com
+#   export LETSENCRYPT_EMAIL=admin@junshituan.com
 #   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 #
 # Before starting:
-#   1. Point *.demo.com DNS to cloud host IP
-#   2. Copy ./data/ from local to cloud host
-#   3. Set secrets in infrastructure/.env
+#   1. systemctl stop nginx && systemctl disable nginx
+#   2. DNS: *.junshituan.com → cloud host IP
+#   3. Copy ./data/ from local to cloud host
+#   4. Edit infrastructure/.env with real API keys
+#
+# What this replaces:
+#   nginx certbot → Traefik Let's Encrypt (auto)
+#   nginx *.conf   → dynamic.yml (declarative routing)
+#   Existing 127.0.0.1 services work via host.docker.internal
 
 services:
   traefik:
@@ -19,17 +24,19 @@ services:
       - "443:443"
     command:
       - --api.insecure=false
-      - --providers.file.filename=/etc/traefik/dynamic.prod.yml
+      - --providers.file.filename=/etc/traefik/dynamic.yml
       - --entrypoints.web.address=:80
       - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.websecure.address=:443
       - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL required}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
       - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./letsencrypt:/letsencrypt
 
-  # ── Frontend on subdomains ──
+  # ── RAG frontend on subdomains ──
 
   chat-ui:
     labels:
@@ -41,7 +48,7 @@ services:
   portal:
     labels:
       traefik.enable: "true"
-      traefik.http.routers.portal.rule: Host(`portal.${DOMAIN}`) || Host(`${DOMAIN}`)
+      traefik.http.routers.portal.rule: Host(`portal.${DOMAIN}`) || Host(`rag.${DOMAIN}`)
       traefik.http.routers.portal.entrypoints: websecure
       traefik.http.routers.portal.tls.certresolver: letsencrypt
 
@@ -78,7 +85,7 @@ services:
       traefik.http.routers.adminer.entrypoints: websecure
       traefik.http.routers.adminer.tls.certresolver: letsencrypt
 
-  # ── Keycloak on portal domain (same-origin with portal SSO) ──
+  # ── Keycloak on portal domain (same-origin SSO) ──
   keycloak:
     labels:
       traefik.enable: "true"
@@ -89,7 +96,7 @@ services:
       KC_HOSTNAME: portal.${DOMAIN}
       KC_HOSTNAME_ADMIN: portal.${DOMAIN}
 
-  # ── Grafana (optional, on subdomain) ──
+  # ── Optional ──
   grafana:
     labels:
       traefik.enable: "true"
@@ -97,7 +104,6 @@ services:
       traefik.http.routers.grafana.entrypoints: websecure
       traefik.http.routers.grafana.tls.certresolver: letsencrypt
 
-  # ── Non-essential for demo ──
   redpanda-console:
     profiles: ["debug"]
   jaeger:
