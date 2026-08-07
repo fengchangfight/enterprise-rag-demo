@@ -361,8 +361,8 @@
       "standardFlowEnabled": true,
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": true,
-      "redirectUris": ["http://localhost:6013/*"],
-      "webOrigins": ["http://localhost:6013"],
+      "redirectUris": ["http://localhost:6013/*", "https://portal.junshituan.com/*"],
+      "webOrigins": ["http://localhost:6013", "https://portal.junshituan.com"],
       "defaultClientScopes": ["web-origins", "acr", "roles", "profile", "email"],
       "optionalClientScopes": ["address", "phone", "offline_access"],
       "protocolMappers": [
