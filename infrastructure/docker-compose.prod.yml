@@ -107,6 +107,5 @@ services:
     profiles: ["debug"]
   jaeger:
     profiles: ["debug"]
-  prometheus:
-    profiles: ["debug"]
+  # Prometheus stays active — Grafana depends on it. Lightweight (~50MB RAM).
   # Mailpit stays active — Outline requires it for SMTP. Lightweight (~20MB RAM).
