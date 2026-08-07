@@ -381,6 +381,9 @@ services:
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml
       - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml
       - /var/run/docker.sock:/var/run/docker.sock:ro
+    environment:
+      # Pin Docker API version so Traefik v3.0.4 client can talk to newer daemons.
+      DOCKER_API_VERSION: "1.40"
     deploy:
       resources:
         limits:
