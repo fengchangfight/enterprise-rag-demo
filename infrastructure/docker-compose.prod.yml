@@ -44,6 +44,13 @@ services:
       GITEA__server__DOMAIN: gitea.${DOMAIN}
       GITEA__server__ROOT_URL: https://gitea.${DOMAIN}
 
+  nextcloud:
+    environment:
+      NEXTCLOUD_TRUSTED_DOMAINS: localhost host.docker.internal nextcloud.${DOMAIN}
+      OVERWRITEPROTOCOL: https
+      OVERWRITEHOST: nextcloud.${DOMAIN}
+      OVERWRITECLIURL: https://nextcloud.${DOMAIN}
+
   # ── Keycloak on portal domain (same-origin SSO) ──
   keycloak:
     environment:
