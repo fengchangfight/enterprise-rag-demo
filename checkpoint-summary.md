@@ -1,13 +1,46 @@
 # Checkpoint Summary — 2026-08-07
 
+## Traefik SSL 证书问题彻底解决（2026-08-07 晚间）
+
+### 根因链
+1. **Docker provider 不可用**：`traefik.yml` 启用 `providers: docker: {}` 但容器未挂载 `/var/run/docker.sock`；挂载后 Traefik v3.0.4/v3.1 内置 Docker client 默认 API 1.24，与宿主机 Docker daemon 最低 1.40 不兼容。
+2. **TLS 配置写错位置**：`tls.certificates` / `tls.stores` 必须写在 **动态配置**（`dynamic.yml`）里；写在 `traefik.yml`（静态配置）会被 Traefik 完全忽略，回退到自签名证书。
+3. **证书文件名不匹配**：实际证书文件是 `fullchain.crt` / `private.pem`，按 certbot 默认写成了 `fullchain.pem` / `privkey.pem`。
+4. **YAML 转义错误**：`redirect-www` 的 regex 在双引号里用了 `\.`，YAML 不识别该转义，file provider 解析失败。
+
+### 解法
+- **彻底禁用 Docker provider**，所有路由和 TLS 配置收拢到 `dynamic.yml`（file provider）。
+- 子域名路由（portal/copilot/outline/nextcloud/gitea/adminer/grafana/keycloak/RAG API）全部静态声明在 `dynamic.yml`。
+- `traefik.yml` 只保留 entryPoints、file provider、api、log。
+- 删除 compose 中 docker.sock 挂载、`DOCKER_API_VERSION`、所有 Traefik labels。
+- TLS 证书配置移到 `dynamic.yml` 顶部，使用实际文件名 `fullchain.crt` / `private.pem`。
+- regex 改用单引号避免 YAML 转义问题。
+
+### 当前状态
+- `https://portal.junshituan.com`、`https://copilot.junshituan.com` 等子域名 SSL 已正常。
+- 证书为通配符 `*.junshituan.com`，**不包含裸域名 `junshituan.com`**；裸域名 HTTPS 需重新申请证书。
+- 排查过程已写入 `docs/problemsolving.md`。
+
+### 相关提交
+- `1bf5bdd` fix(traefik): correct cert filenames, default cert store, and docker socket mount
+- `9c79959` fix(traefik): pin Docker API version for provider client
+- `f34a7e9` fix(traefik): upgrade image to v3.1 for newer Docker client
+- `ef21fd4` fix(traefik): move all routes to file provider, disable Docker provider
+- `4ec169c` fix(traefik): fix YAML escape in redirect-www regex
+- `82304c1` fix(traefik): move TLS certificates to dynamic config
+- `32da278` fix(traefik): use actual certbot file names fullchain.crt / private.pem
+- `1731754` docs: add Traefik SSL troubleshooting guide to problemsolving.md
+
+---
+
 ## Cloud Deployment — Traefik 统一网关
 
 ### Nginx → Traefik 迁移
-- `infrastructure/traefik/dynamic.yml`: 合并所有路由（现有 www/pgweb/attu + RAG copilot/portal/outline/nextcloud/gitea/adminer）
+- `infrastructure/traefik/dynamic.yml`: 合并所有路由（现有 www/pgweb/attu + RAG copilot/portal/outline/nextcloud/gitea/adminer），并静态声明所有子域名 websecure 路由
 - 现有 host 服务通过 `host.docker.internal` 路由，Docker 服务通过内部网络
-- SSL: 使用现有 certbot 证书 (`/etc/letsencrypt/live/junshituan.com/`)，Traefik `tls.stores.default.defaultCertificate`
-- `docker-compose.prod.yml`: 生产 overlay，子域名 SSL labels，`extra_hosts` 访问 host 服务
-- `traefik.yml`: web+websecure entrypoints，HTTP→HTTPS 重定向，docker+file providers
+- SSL: 使用现有 certbot 证书 (`/etc/letsencrypt/live/junshituan.com/`)，TLS 配置在 `dynamic.yml` 的 `tls.stores.default.defaultCertificate`
+- `docker-compose.prod.yml`: 生产 overlay，仅保留应用级 URL 环境变量，不再使用 Traefik labels
+- `traefik.yml`: web+websecure entrypoints，HTTP→HTTPS 重定向，仅 file provider
 
 ### 环境自适应
 - `services/portal/config.js`: 通过 `window.location.hostname` 自动检测 localhost vs cloud，计算所有服务 URL
@@ -24,9 +57,9 @@
 4. Portal: `https://portal.junshituan.com`，Copilot: `https://copilot.junshituan.com`
 
 ### 已知问题
-- Traefik cert 加载待验证（`tls.stores.default.defaultCertificate` format 可能仍不对）
 - Redpanda/Qdrant 内存需根据 VM 调整
 - `mailpit` 和 `prometheus` 保留（Outline 和 Grafana 依赖）
+- 裸域名 `junshituan.com` 不在当前通配符证书中，HTTPS 访问会报错
 
 ## Live Incremental Crawl + Webhook
 
