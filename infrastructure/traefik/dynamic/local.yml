@@ -5,6 +5,11 @@
 # Related: prod routes in prod.yml
 
 http:
+  middlewares:
+    copilot-strip:
+      stripPrefix:
+        prefixes: ["/copilot"]
+
   routers:
     # --- localhost portal (default) ---
     localhost-portal:
@@ -18,3 +23,27 @@ http:
       entryPoints: ["web"]
       service: keycloak
       priority: 100
+
+    # --- Copilot Chat UI ---
+    localhost-copilot:
+      rule: "Host(`localhost`) && PathPrefix(`/copilot`)"
+      entryPoints: ["web"]
+      service: chat-ui
+      middlewares: ["copilot-strip"]
+      priority: 200
+
+  services:
+    portal:
+      loadBalancer:
+        servers:
+          - url: "http://portal:80"
+
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: "http://keycloak:8080"
+
+    chat-ui:
+      loadBalancer:
+        servers:
+          - url: "http://chat-ui:80"
