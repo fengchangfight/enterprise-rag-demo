@@ -109,5 +109,4 @@ services:
     profiles: ["debug"]
   prometheus:
     profiles: ["debug"]
-  mailpit:
-    profiles: ["debug"]
+  # Mailpit stays active — Outline requires it for SMTP. Lightweight (~20MB RAM).
