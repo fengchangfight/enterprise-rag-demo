@@ -46,6 +46,39 @@ async def _get_pg_pool() -> asyncpg.Pool:
     return _pg_pool
 
 
+async def _ensure_tables():
+    """Create chat tables if they don't exist (idempotent)."""
+    pool = await _get_pg_pool()
+    async with pool.acquire() as conn:
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_conversations (
+                id UUID PRIMARY KEY,
+                title VARCHAR(255) NOT NULL DEFAULT 'New Chat',
+                message_count INTEGER NOT NULL DEFAULT 0,
+                total_tokens BIGINT NOT NULL DEFAULT 0,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS chat_messages (
+                id UUID PRIMARY KEY,
+                conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+                role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
+                content TEXT NOT NULL,
+                citations JSONB DEFAULT '[]',
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_chat_messages_conv
+            ON chat_messages(conversation_id, created_at)
+        """)
+    logger.info("Chat tables ready")
+
+
+# ── Helpers ────────────────────────────────────────────────────────────────────
+
 async def _enrich_citations(citations: list[dict]) -> list[dict]:
     """Fetch source_type/source_ref/nextcloud_file_id for each citation from PostgreSQL."""
     if not citations:
@@ -72,19 +105,56 @@ async def _enrich_citations(citations: list[dict]) -> list[dict]:
         logger.warning("Failed to enrich citations: %s", exc)
     return citations
 
+
+def _estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 4)
+
+
+def _ctx_tenant_id(ctx) -> UUID:
+    """Resolve tenant_id from request context, falling back to the POC tenant."""
+    default = UUID("00000000-0000-0000-0000-000000000001")
+    if ctx is None:
+        return default
+    tenant_id = getattr(ctx, "tenant_id", None)
+    if not tenant_id or tenant_id in ("unknown", ""):
+        return default
+    try:
+        return UUID(tenant_id)
+    except ValueError:
+        return default
+
+
+def _conv_row_to_dict(row) -> dict:
+    return {
+        "id": str(row["id"]),
+        "title": row["title"],
+        "message_count": row["message_count"],
+        "total_tokens": row["total_tokens"],
+        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+        "updated_at": row["updated_at"].isoformat() if row["updated_at"] else None,
+    }
+
+
+def _msg_row_to_dict(row) -> dict:
+    citations = row["citations"] or []
+    if isinstance(citations, str):
+        citations = json.loads(citations)
+    return {
+        "id": str(row["id"]),
+        "role": row["role"],
+        "content": row["content"],
+        "citations": citations,
+        "created_at": row["created_at"].isoformat() if row["created_at"] else None,
+    }
+
+
+# ── Request / Response models ──────────────────────────────────────────────────
+
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE = "https://api.deepseek.com/v1"
 MODEL = os.getenv("CHAT_MODEL", "deepseek-v4-pro")
 MAX_COMPACTION_TOKENS = 5000
 KEEP_RECENT_TURNS = 6
-
-# In-memory store (production: PostgreSQL)
-_store: dict[str, dict] = {}
-_messages: dict[str, list[dict]] = {}
-
-
-def _estimate_tokens(text: str) -> int:
-    return max(1, len(text) // 4)
 
 
 class CreateConversationRequest(BaseModel):
@@ -101,59 +171,87 @@ class MessageResponse(BaseModel):
     created_at: str
 
 
+# ── Conversation CRUD ──────────────────────────────────────────────────────────
+
 @router.post("/conversations")
 async def create_conversation(req: CreateConversationRequest):
-    conv_id = str(uuid.uuid4())
-    _store[conv_id] = {
-        "id": conv_id,
-        "title": req.title,
-        "message_count": 0,
-        "total_tokens": 0,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
-    }
-    _messages[conv_id] = []
-    return _store[conv_id]
+    pool = await _get_pg_pool()
+    conv_id = uuid.uuid4()
+    now = datetime.now(timezone.utc)
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            """INSERT INTO chat_conversations (id, title, created_at, updated_at)
+               VALUES ($1, $2, $3, $3) RETURNING *""",
+            conv_id, req.title, now,
+        )
+    return _conv_row_to_dict(row)
 
 
 @router.get("/conversations")
 async def list_conversations():
-    convs = sorted(_store.values(), key=lambda c: c["updated_at"], reverse=True)
-    return {"items": convs, "total": len(convs)}
+    pool = await _get_pg_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT * FROM chat_conversations ORDER BY updated_at DESC"
+        )
+    return {"items": [_conv_row_to_dict(r) for r in rows], "total": len(rows)}
 
 
 @router.get("/conversations/{conv_id}")
 async def get_conversation(conv_id: str):
-    if conv_id not in _store:
-        raise HTTPException(404, "Conversation not found")
-    return {**_store[conv_id], "messages": _messages.get(conv_id, [])}
+    pool = await _get_pg_pool()
+    async with pool.acquire() as conn:
+        conv = await conn.fetchrow(
+            "SELECT * FROM chat_conversations WHERE id = $1", UUID(conv_id)
+        )
+        if not conv:
+            raise HTTPException(404, "Conversation not found")
+        msgs = await conn.fetch(
+            "SELECT * FROM chat_messages WHERE conversation_id = $1 ORDER BY created_at",
+            UUID(conv_id),
+        )
+    return {**_conv_row_to_dict(conv), "messages": [_msg_row_to_dict(m) for m in msgs]}
 
 
 @router.delete("/conversations/{conv_id}")
 async def delete_conversation(conv_id: str):
-    _store.pop(conv_id, None)
-    _messages.pop(conv_id, None)
+    pool = await _get_pg_pool()
+    async with pool.acquire() as conn:
+        result = await conn.execute(
+            "DELETE FROM chat_conversations WHERE id = $1", UUID(conv_id)
+        )
+        if result == "DELETE 0":
+            raise HTTPException(404, "Conversation not found")
     return {"status": "deleted"}
 
 
+# ── Send message (sync) ────────────────────────────────────────────────────────
+
 @router.post("/conversations/{conv_id}/messages")
 async def send_message(conv_id: str, req: SendMessageRequest):
-    if conv_id not in _store:
-        raise HTTPException(404, "Conversation not found")
-
-    msg_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat()
-
-    # Save user message
-    _messages.setdefault(conv_id, []).append({
-        "id": str(uuid.uuid4()), "role": "user", "content": req.content, "created_at": now,
-    })
-
-    # Generate via the RAG pipeline so answers are grounded in retrieved docs.
+    pool = await _get_pg_pool()
     ctx = get_context()
     tenant_id = _ctx_tenant_id(ctx)
     pipeline = get_pipeline()
 
+    async with pool.acquire() as conn:
+        # Verify conversation exists
+        conv = await conn.fetchrow(
+            "SELECT * FROM chat_conversations WHERE id = $1", UUID(conv_id)
+        )
+        if not conv:
+            raise HTTPException(404, "Conversation not found")
+
+        now = datetime.now(timezone.utc)
+
+        # Save user message
+        await conn.execute(
+            """INSERT INTO chat_messages (id, conversation_id, role, content, created_at)
+               VALUES ($1, $2, 'user', $3, $4)""",
+            uuid.uuid4(), UUID(conv_id), req.content, now,
+        )
+
+    # Generate via the RAG pipeline
     start = time.perf_counter()
     result = await pipeline.execute(QueryRequest(
         tenant_id=tenant_id,
@@ -176,47 +274,70 @@ async def send_message(conv_id: str, req: SendMessageRequest):
     ]
     citations = await _enrich_citations(citations)
 
-    # Save assistant message
+    msg_id = uuid.uuid4()
+    now2 = datetime.now(timezone.utc)
+
+    async with pool.acquire() as conn:
+        # Save assistant message
+        await conn.execute(
+            """INSERT INTO chat_messages (id, conversation_id, role, content, citations, created_at)
+               VALUES ($1, $2, 'assistant', $3, $4::jsonb, $5)""",
+            msg_id, UUID(conv_id), result.answer, json.dumps(citations), now2,
+        )
+
+        # Update conversation metadata
+        msg_count = await conn.fetchval(
+            "SELECT COUNT(*) FROM chat_messages WHERE conversation_id = $1", UUID(conv_id)
+        )
+        total_tokens = _estimate_tokens(req.content + result.answer)
+        title = conv["title"]
+        if msg_count <= 2:
+            title = req.content[:60] + ("..." if len(req.content) > 60 else "")
+
+        await conn.execute(
+            """UPDATE chat_conversations
+               SET message_count = $1, total_tokens = total_tokens + $2,
+                   title = $3, updated_at = $4
+               WHERE id = $5""",
+            msg_count, total_tokens, title, now2, UUID(conv_id),
+        )
+
     assistant_msg = {
-        "id": msg_id, "role": "assistant", "content": result.answer,
-        "citations": citations, "created_at": datetime.now(timezone.utc).isoformat(),
+        "id": str(msg_id), "role": "assistant", "content": result.answer,
+        "citations": citations, "created_at": now2.isoformat(),
     }
-    _messages[conv_id].append(assistant_msg)
-
-    # Update conversation
-    _store[conv_id]["message_count"] = len(_messages[conv_id])
-    _store[conv_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
-    _store[conv_id]["total_tokens"] += _estimate_tokens(req.content + result.answer)
-
-    # Update title from first message
-    if _store[conv_id]["message_count"] <= 2:
-        _store[conv_id]["title"] = req.content[:60] + ("..." if len(req.content) > 60 else "")
-
     return {**assistant_msg, "metadata": {"latency_ms": round(latency_ms, 2), "compacted": False}}
 
 
+# ── Send message (SSE stream) ──────────────────────────────────────────────────
+
 @router.post("/conversations/{conv_id}/messages/stream")
 async def send_message_stream(conv_id: str, req: SendMessageRequest):
-    if conv_id not in _store:
-        raise HTTPException(404, "Conversation not found")
-
-    now = datetime.now(timezone.utc).isoformat()
-    _messages.setdefault(conv_id, []).append({
-        "id": str(uuid.uuid4()), "role": "user", "content": req.content, "created_at": now,
-    })
-
+    pool = await _get_pg_pool()
     ctx = get_context()
     tenant_id = _ctx_tenant_id(ctx)
     pipeline = get_pipeline()
 
-    msg_id = str(uuid.uuid4())
+    async with pool.acquire() as conn:
+        conv = await conn.fetchrow(
+            "SELECT * FROM chat_conversations WHERE id = $1", UUID(conv_id)
+        )
+        if not conv:
+            raise HTTPException(404, "Conversation not found")
+
+        now = datetime.now(timezone.utc)
+        await conn.execute(
+            """INSERT INTO chat_messages (id, conversation_id, role, content, created_at)
+               VALUES ($1, $2, 'user', $3, $4)""",
+            uuid.uuid4(), UUID(conv_id), req.content, now,
+        )
+
+    msg_id = uuid.uuid4()
 
     async def event_stream() -> AsyncGenerator[dict, None]:
         full_response = ""
         token_idx = 0
         try:
-            # Run the full RAG pipeline first, then stream the answer word-by-word
-            # so the UI keeps the live-typing feel without changing the protocol.
             result = await pipeline.execute(QueryRequest(
                 tenant_id=tenant_id,
                 query=req.content,
@@ -238,25 +359,37 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
             ]
             citations = await _enrich_citations(citations)
 
-            # Stream answer tokens (word-by-word)
+            # Stream answer tokens (word-by-word for live-typing feel)
             words = full_response.split(" ")
             for i, word in enumerate(words):
                 token = word + (" " if i < len(words) - 1 else "")
                 yield {"event": "token", "data": json.dumps({"token": token, "index": token_idx})}
                 token_idx += 1
 
-            assistant_msg = {
-                "id": msg_id, "role": "assistant", "content": full_response,
-                "citations": citations, "created_at": datetime.now(timezone.utc).isoformat(),
-            }
-            _messages[conv_id].append(assistant_msg)
-            _store[conv_id]["message_count"] = len(_messages[conv_id])
-            _store[conv_id]["updated_at"] = datetime.now(timezone.utc).isoformat()
-            if _store[conv_id]["message_count"] <= 2:
-                _store[conv_id]["title"] = req.content[:60] + ("..." if len(req.content) > 60 else "")
+            now2 = datetime.now(timezone.utc)
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """INSERT INTO chat_messages (id, conversation_id, role, content, citations, created_at)
+                       VALUES ($1, $2, 'assistant', $3, $4::jsonb, $5)""",
+                    msg_id, UUID(conv_id), full_response, json.dumps(citations), now2,
+                )
+
+                msg_count = await conn.fetchval(
+                    "SELECT COUNT(*) FROM chat_messages WHERE conversation_id = $1", UUID(conv_id)
+                )
+                title = conv["title"]
+                if msg_count <= 2:
+                    title = req.content[:60] + ("..." if len(req.content) > 60 else "")
+
+                await conn.execute(
+                    """UPDATE chat_conversations
+                       SET message_count = $1, title = $2, updated_at = $3
+                       WHERE id = $4""",
+                    msg_count, title, now2, UUID(conv_id),
+                )
 
             yield {"event": "done", "data": json.dumps({
-                "message_id": msg_id,
+                "message_id": str(msg_id),
                 "total_tokens": token_idx,
                 "citations": citations,
             })}
@@ -267,17 +400,23 @@ async def send_message_stream(conv_id: str, req: SendMessageRequest):
     return EventSourceResponse(event_stream())
 
 
-def _build_context(conv_id: str, current_query: str) -> tuple[str, bool]:
+# ── Context builder (used by LLM generation) ──────────────────────────────────
+
+async def _build_context(conv_id: str, current_query: str) -> tuple[str, bool]:
     """Build LLM context with compaction if conversation is too long."""
-    msgs = _messages.get(conv_id, [])
+    pool = await _get_pg_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT role, content FROM chat_messages WHERE conversation_id = $1 ORDER BY created_at",
+            UUID(conv_id),
+        )
+    msgs = [{"role": r["role"], "content": r["content"]} for r in rows]
     compacted = False
 
-    # Count tokens in all messages
     total = sum(_estimate_tokens(m["content"]) for m in msgs)
 
     if total > MAX_COMPACTION_TOKENS:
-        # Keep last KEEP_RECENT_TURNS, compact the rest
-        recent = msgs[-KEEP_RECENT_TURNS * 2:]  # user+assistant pairs
+        recent = msgs[-KEEP_RECENT_TURNS * 2:]
         older = msgs[:-KEEP_RECENT_TURNS * 2]
 
         if older:
@@ -304,36 +443,9 @@ Recent conversation:
             context += f"User: {current_query}\n\nAssistant:"
             return context, True
 
-    # No compaction needed
     context = "You are Copilot, an enterprise AI assistant.\n\n"
     for m in msgs:
         role = "User" if m["role"] == "user" else "Assistant"
         context += f"{role}: {m['content']}\n\n"
     context += f"User: {current_query}\n\nAssistant:"
     return context, False
-
-
-async def _generate_sync(prompt: str) -> str:
-    import httpx
-    async with httpx.AsyncClient(timeout=90.0) as client:
-        resp = await client.post(
-            f"{DEEPSEEK_BASE}/chat/completions",
-            headers={"Authorization": f"Bearer {DEEPSEEK_API_KEY}", "Content-Type": "application/json"},
-            json={"model": MODEL, "messages": [{"role": "user", "content": prompt}], "temperature": 0.7, "max_tokens": 4096},
-        )
-        resp.raise_for_status()
-        return resp.json()["choices"][0]["message"]["content"]
-
-
-def _ctx_tenant_id(ctx) -> UUID:
-    """Resolve tenant_id from request context, falling back to the POC tenant."""
-    default = UUID("00000000-0000-0000-0000-000000000001")
-    if ctx is None:
-        return default
-    tenant_id = getattr(ctx, "tenant_id", None)
-    if not tenant_id or tenant_id in ("unknown", ""):
-        return default
-    try:
-        return UUID(tenant_id)
-    except ValueError:
-        return default

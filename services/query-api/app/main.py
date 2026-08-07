@@ -143,8 +143,10 @@ async def correlation_middleware(request: Request, call_next):
 @app.on_event("startup")
 async def startup():
     import logging
+    from .api.chat_routes import _ensure_tables
     logger = logging.getLogger(__name__)
     logger.info("Query API starting — Qdrant=%s LiteLLM=%s", QDRANT_URL, LITELLM_URL)
+    await _ensure_tables()
     logger.info(
         "Resilience: rate_limit=%s cb=%s degrade=%s routing=%s cache=%s guard=%s",
         os.getenv("RATE_LIMIT_ENABLED", "true"),
