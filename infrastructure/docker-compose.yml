@@ -83,8 +83,8 @@ services:
       - redpanda start
       - --smp 1
       - --overprovisioned
-      - --memory 512M
-      - --reserve-memory 64M
+      - --memory ${REDPANDA_MEMORY:-256M}
+      - --reserve-memory 0M
       - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
       - --advertise-kafka-addr internal://redpanda:9092,external://localhost:6006
       - --pandaproxy-addr internal://0.0.0.0:8082,external://0.0.0.0:18082
@@ -173,7 +173,7 @@ services:
     deploy:
       resources:
         limits:
-          memory: 1G
+          memory: ${QDRANT_MEMORY:-512M}
     logging: *logging
 
   keycloak:

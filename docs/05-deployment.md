@@ -220,6 +220,13 @@ All HTTPS via Let's Encrypt. Traefik auto-renews certs.
 
 **Ports**: Cloud host needs ports 80 and 443 open (firewall/security group).
 
+**Small VM (< 4 GB RAM)**: Set in `.env`:
+```bash
+REDPANDA_MEMORY=128M
+QDRANT_MEMORY=128M
+```
+Also add swap: `fallocate -l 2G /swapfile && mkswap /swapfile && swapon /swapfile`
+
 **Data copy**: `./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy the entire directory for a complete migration of users, docs, vectors, and configurations.
 
 ## Pre-Seeded Users
