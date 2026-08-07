@@ -1,24 +1,23 @@
 # ── Traefik Dynamic Configuration ─────────────────────────────────────────────
-# Merged: existing nginx services + RAG pipeline routes.
-#
-# Existing services (on host, reachable via host.docker.internal):
-#   www   :3000  → frontend
-#   api   :8000  → backend /api/
-#   pgweb :8865  → PostgreSQL web UI
-#   attu  :8001  → Milvus/Zilliz web UI
+# All routes: existing nginx services + RAG pipeline, unified under Traefik.
 
 http:
-  # ── Security headers (applied to all routers that reference it) ──
+  # ── Middleware definitions ──
   middlewares:
     secure-headers:
       headers:
         customResponseHeaders:
           X-Content-Type-Options: "nosniff"
           X-Frame-Options: "DENY"
+    redirect-www:
+      redirectRegex:
+        regex: "^https?://junshituan\\.com(.*)$"
+        replacement: "https://www.junshituan.com${1}"
+        permanent: true
 
   # ── Routers ──
   routers:
-    # --- Existing: junshituan.com → www redirect ---
+    # --- junshituan.com → www redirect ---
     root-redirect-http:
       rule: "Host(`junshituan.com`)"
       entryPoints: ["web"]
@@ -31,12 +30,11 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: noop
       middlewares: ["redirect-www"]
 
-    # --- www.junshituan.com : frontend + api ---
+    # --- www.junshituan.com: frontend + api ---
     www-frontend:
       rule: "Host(`www.junshituan.com`) && !PathPrefix(`/api/`)"
       entryPoints: ["websecure"]
@@ -44,8 +42,7 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: www-frontend
       middlewares: ["secure-headers"]
 
@@ -56,11 +53,10 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: www-api
 
-    # --- Existing: pgweb.junshituan.com ---
+    # --- pgweb.junshituan.com ---
     pgweb:
       rule: "Host(`pgweb.junshituan.com`)"
       entryPoints: ["websecure"]
@@ -68,11 +64,10 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: pgweb
 
-    # --- Existing: attu.junshituan.com ---
+    # --- attu.junshituan.com ---
     attu:
       rule: "Host(`attu.junshituan.com`)"
       entryPoints: ["websecure"]
@@ -80,11 +75,10 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: attu
 
-    # --- RAG: ingestion-api ---
+    # --- RAG APIs ---
     ingestion-api:
       rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
       entryPoints: ["websecure"]
@@ -92,11 +86,9 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: ingestion-api
 
-    # --- RAG: query-api ---
     query-api:
       rule: "PathPrefix(`/api/v1/query`)"
       entryPoints: ["websecure"]
@@ -104,11 +96,9 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: query-api
 
-    # --- RAG: chat-api ---
     chat-api:
       rule: "PathPrefix(`/api/v1/chat`)"
       entryPoints: ["websecure"]
@@ -116,11 +106,9 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: query-api
 
-    # --- RAG: management-api ---
     management-api:
       rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
       entryPoints: ["websecure"]
@@ -128,17 +116,8 @@ http:
         certResolver: letsencrypt
         domains:
           - main: "junshituan.com"
-            sans:
-              - "*.junshituan.com"
+            sans: ["*.junshituan.com"]
       service: management-api
-
-  # ── Middleware definitions ──
-  middlewares:
-    redirect-www:
-      redirectRegex:
-        regex: "^https?://junshituan\\.com(.*)$"
-        replacement: "https://www.junshituan.com${1}"
-        permanent: true
 
   # ── Services ──
   services:
@@ -147,7 +126,6 @@ http:
         servers:
           - url: "http://127.0.0.1:1"
 
-    # --- Existing host services ---
     www-frontend:
       loadBalancer:
         servers:
@@ -172,7 +150,6 @@ http:
           - url: "http://host.docker.internal:8001"
         passHostHeader: true
 
-    # --- RAG Docker services ---
     ingestion-api:
       loadBalancer:
         servers:
