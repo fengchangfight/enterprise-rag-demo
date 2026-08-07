@@ -17,9 +17,11 @@ providers:
 # Use existing certbot certificates — no ACME needed.
 # Mount /etc/letsencrypt from host (read-only).
 tls:
-  certificates:
-    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.crt
-      keyFile: /etc/letsencrypt/live/junshituan.com/private.pem
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/letsencrypt/live/junshituan.com/fullchain.crt
+        keyFile: /etc/letsencrypt/live/junshituan.com/private.pem
 
 api:
   insecure: true
