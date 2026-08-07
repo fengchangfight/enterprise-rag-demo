@@ -368,7 +368,7 @@ services:
 
   traefik:
     <<: *common
-    image: traefik:v3.0.4
+    image: traefik:v3.1
     container_name: rag-traefik
     command:
       - --configFile=/etc/traefik/traefik.yml
