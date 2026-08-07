@@ -12,7 +12,7 @@ http:
           X-Frame-Options: "DENY"
     redirect-www:
       redirectRegex:
-        regex: "^https?://junshituan\.com(.*)$"
+        regex: '^https?://junshituan\.com(.*)$'
         replacement: "https://www.junshituan.com${1}"
         permanent: true
 
