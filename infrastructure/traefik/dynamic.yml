@@ -26,11 +26,7 @@ http:
     root-redirect-https:
       rule: "Host(`junshituan.com`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: noop
       middlewares: ["redirect-www"]
 
@@ -38,85 +34,53 @@ http:
     www-frontend:
       rule: "Host(`www.junshituan.com`) && !PathPrefix(`/api/`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: www-frontend
       middlewares: ["secure-headers"]
 
     www-api:
       rule: "Host(`www.junshituan.com`) && PathPrefix(`/api/`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: www-api
 
     # --- pgweb.junshituan.com ---
     pgweb:
       rule: "Host(`pgweb.junshituan.com`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: pgweb
 
     # --- attu.junshituan.com ---
     attu:
       rule: "Host(`attu.junshituan.com`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: attu
 
     # --- RAG APIs ---
     ingestion-api:
       rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: ingestion-api
 
     query-api:
       rule: "PathPrefix(`/api/v1/query`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: query-api
 
     chat-api:
       rule: "PathPrefix(`/api/v1/chat`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: query-api
 
     management-api:
       rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
       entryPoints: ["websecure"]
-      tls:
-        certResolver: letsencrypt
-        domains:
-          - main: "junshituan.com"
-            sans: ["*.junshituan.com"]
+      tls: {}
       service: management-api
 
   # ── Services ──

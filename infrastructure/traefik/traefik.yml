@@ -14,11 +14,12 @@ providers:
   file:
     filename: /etc/traefik/dynamic.yml
 
-certificatesResolvers:
-  letsencrypt:
-    acme:
-      httpChallenge:
-        entryPoint: web
+# Use existing certbot certificates — no ACME needed.
+# Mount /etc/letsencrypt from host (read-only).
+tls:
+  certificates:
+    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.pem
+      keyFile: /etc/letsencrypt/live/junshituan.com/privkey.pem
 
 api:
   insecure: true

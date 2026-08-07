@@ -23,12 +23,10 @@ services:
       - "443:443"
     command:
       - --configFile=/etc/traefik/traefik.yml
-      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL required}
-      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - ./letsencrypt:/letsencrypt
+      - /etc/letsencrypt:/etc/letsencrypt:ro
 
   # ── RAG frontend on subdomains ──
 
@@ -37,21 +35,21 @@ services:
       traefik.enable: "true"
       traefik.http.routers.chat-ui.rule: Host(`copilot.${DOMAIN}`)
       traefik.http.routers.chat-ui.entrypoints: websecure
-      traefik.http.routers.chat-ui.tls.certresolver: letsencrypt
+      traefik.http.routers.chat-ui.tls: "true"
 
   portal:
     labels:
       traefik.enable: "true"
       traefik.http.routers.portal.rule: Host(`portal.${DOMAIN}`) || Host(`rag.${DOMAIN}`)
       traefik.http.routers.portal.entrypoints: websecure
-      traefik.http.routers.portal.tls.certresolver: letsencrypt
+      traefik.http.routers.portal.tls: "true"
 
   outline:
     labels:
       traefik.enable: "true"
       traefik.http.routers.outline.rule: Host(`outline.${DOMAIN}`)
       traefik.http.routers.outline.entrypoints: websecure
-      traefik.http.routers.outline.tls.certresolver: letsencrypt
+      traefik.http.routers.outline.tls: "true"
     environment:
       URL: https://outline.${DOMAIN}
 
@@ -60,14 +58,14 @@ services:
       traefik.enable: "true"
       traefik.http.routers.nextcloud.rule: Host(`nextcloud.${DOMAIN}`)
       traefik.http.routers.nextcloud.entrypoints: websecure
-      traefik.http.routers.nextcloud.tls.certresolver: letsencrypt
+      traefik.http.routers.nextcloud.tls: "true"
 
   gitea:
     labels:
       traefik.enable: "true"
       traefik.http.routers.gitea.rule: Host(`gitea.${DOMAIN}`)
       traefik.http.routers.gitea.entrypoints: websecure
-      traefik.http.routers.gitea.tls.certresolver: letsencrypt
+      traefik.http.routers.gitea.tls: "true"
     environment:
       GITEA__server__DOMAIN: gitea.${DOMAIN}
       GITEA__server__ROOT_URL: https://gitea.${DOMAIN}
@@ -77,7 +75,7 @@ services:
       traefik.enable: "true"
       traefik.http.routers.adminer.rule: Host(`adminer.${DOMAIN}`)
       traefik.http.routers.adminer.entrypoints: websecure
-      traefik.http.routers.adminer.tls.certresolver: letsencrypt
+      traefik.http.routers.adminer.tls: "true"
 
   # ── Keycloak on portal domain (same-origin SSO) ──
   keycloak:
@@ -85,7 +83,7 @@ services:
       traefik.enable: "true"
       traefik.http.routers.keycloak.rule: Host(`portal.${DOMAIN}`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))
       traefik.http.routers.keycloak.entrypoints: websecure
-      traefik.http.routers.keycloak.tls.certresolver: letsencrypt
+      traefik.http.routers.keycloak.tls: "true"
     environment:
       KC_HOSTNAME: portal.${DOMAIN}
       KC_HOSTNAME_ADMIN: portal.${DOMAIN}
@@ -96,7 +94,7 @@ services:
       traefik.enable: "true"
       traefik.http.routers.grafana.rule: Host(`grafana.${DOMAIN}`)
       traefik.http.routers.grafana.entrypoints: websecure
-      traefik.http.routers.grafana.tls.certresolver: letsencrypt
+      traefik.http.routers.grafana.tls: "true"
 
   redpanda-console:
     profiles: ["debug"]
