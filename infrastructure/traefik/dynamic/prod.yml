@@ -1,0 +1,261 @@
+# ── Production Routes (all junshituan.com domains) ─────────────────────────────
+# TLS certificates:
+#   /etc/letsencrypt/live/junshituan.com/fullchain.crt
+#   /etc/letsencrypt/live/junshituan.com/private.pem
+#
+# This file is loaded on BOTH local dev and cloud prod via the directory
+# provider. The DNS-based Host() rules won't match localhost traffic;
+# localhost routes live in local.yml.
+
+tls:
+  certificates:
+    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.crt
+      keyFile: /etc/letsencrypt/live/junshituan.com/private.pem
+
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/letsencrypt/live/junshituan.com/fullchain.crt
+        keyFile: /etc/letsencrypt/live/junshituan.com/private.pem
+
+http:
+  middlewares:
+    secure-headers:
+      headers:
+        customResponseHeaders:
+          X-Content-Type-Options: "nosniff"
+          X-Frame-Options: "DENY"
+    redirect-www:
+      redirectRegex:
+        regex: '^https?://junshituan\.com(.*)$'
+        replacement: "https://www.junshituan.com${1}"
+        permanent: true
+    force-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+  routers:
+    # --- HTTP→HTTPS redirect (all non-localhost traffic) ---
+    http-to-https:
+      rule: "!Host(`localhost`)"
+      entryPoints: ["web"]
+      middlewares: ["force-https"]
+      service: noop
+      priority: 1
+
+    # --- junshituan.com → www redirect ---
+    root-redirect-http:
+      rule: "Host(`junshituan.com`)"
+      entryPoints: ["web"]
+      service: noop
+      middlewares: ["redirect-www"]
+    root-redirect-https:
+      rule: "Host(`junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: noop
+      middlewares: ["redirect-www"]
+
+    # --- www.junshituan.com: frontend + api ---
+    www-frontend:
+      rule: "Host(`www.junshituan.com`) && !PathPrefix(`/api/`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: www-frontend
+      middlewares: ["secure-headers"]
+
+    www-api:
+      rule: "Host(`www.junshituan.com`) && PathPrefix(`/api/`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: www-api
+
+    # --- pgweb.junshituan.com ---
+    pgweb:
+      rule: "Host(`pgweb.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: pgweb
+
+    # --- attu.junshituan.com ---
+    attu:
+      rule: "Host(`attu.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: attu
+
+    # --- RAG subdomain frontends ---
+    portal:
+      rule: "Host(`portal.junshituan.com`) || Host(`rag.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: portal
+
+    chat-ui:
+      rule: "Host(`copilot.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: chat-ui
+
+    outline:
+      rule: "Host(`outline.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: outline
+
+    nextcloud:
+      rule: "Host(`nextcloud.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: nextcloud
+
+    gitea:
+      rule: "Host(`gitea.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: gitea
+
+    adminer:
+      rule: "Host(`adminer.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: adminer
+
+    grafana:
+      rule: "Host(`grafana.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: grafana
+
+    # --- Keycloak on subdomains (same-origin SSO) ---
+    portal-keycloak:
+      rule: "Host(`portal.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: keycloak
+      priority: 100
+
+    copilot-keycloak:
+      rule: "Host(`copilot.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: keycloak
+      priority: 100
+
+    # Dedicated Keycloak subdomain
+    auth:
+      rule: "Host(`auth.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: keycloak
+
+    # --- RAG APIs ---
+    ingestion-api:
+      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: ingestion-api
+
+    query-api:
+      rule: "PathPrefix(`/api/v1/query`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: query-api
+
+    chat-api:
+      rule: "PathPrefix(`/api/v1/chat`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: query-api
+
+    management-api:
+      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: management-api
+
+  services:
+    noop:
+      loadBalancer:
+        servers:
+          - url: "http://127.0.0.1:1"
+
+    www-frontend:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:3000"
+        passHostHeader: true
+
+    www-api:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8000"
+        passHostHeader: true
+
+    pgweb:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8865"
+        passHostHeader: true
+
+    attu:
+      loadBalancer:
+        servers:
+          - url: "http://host.docker.internal:8001"
+        passHostHeader: true
+
+    portal:
+      loadBalancer:
+        servers:
+          - url: "http://portal:80"
+
+    chat-ui:
+      loadBalancer:
+        servers:
+          - url: "http://chat-ui:80"
+
+    outline:
+      loadBalancer:
+        servers:
+          - url: "http://outline:3003"
+
+    nextcloud:
+      loadBalancer:
+        servers:
+          - url: "http://nextcloud:80"
+
+    gitea:
+      loadBalancer:
+        servers:
+          - url: "http://gitea:3004"
+
+    adminer:
+      loadBalancer:
+        servers:
+          - url: "http://adminer:8080"
+
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: "http://keycloak:8080"
+
+    grafana:
+      loadBalancer:
+        servers:
+          - url: "http://grafana:3000"
+
+    ingestion-api:
+      loadBalancer:
+        servers:
+          - url: "http://ingestion-api:8100"
+
+    query-api:
+      loadBalancer:
+        servers:
+          - url: "http://query-api:8200"
+
+    management-api:
+      loadBalancer:
+        servers:
+          - url: "http://management-api:8300"
