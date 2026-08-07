@@ -379,7 +379,7 @@ services:
       - "6015:8080"
     volumes:
       - ./traefik/traefik.yml:/etc/traefik/traefik.yml
-      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml
+      - ./traefik/dynamic:/etc/traefik/dynamic
     deploy:
       resources:
         limits:

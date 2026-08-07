@@ -1,0 +1,20 @@
+# ── Local Dev Routes (localhost only, no TLS) ───────────────────────────────────
+# Only loaded on the dev machine. Cloud prod won't match these Host(`localhost`)
+# rules even if this file is present — no external user sends Host: localhost.
+#
+# Related: prod routes in prod.yml
+
+http:
+  routers:
+    # --- localhost portal (default) ---
+    localhost-portal:
+      rule: "Host(`localhost`)"
+      entryPoints: ["web"]
+      service: portal
+
+    # --- Keycloak paths on localhost (higher prio to override portal) ---
+    localhost-keycloak:
+      rule: "Host(`localhost`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      entryPoints: ["web"]
+      service: keycloak
+      priority: 100

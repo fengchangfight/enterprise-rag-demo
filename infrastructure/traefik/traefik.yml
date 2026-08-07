@@ -1,19 +1,17 @@
 entryPoints:
   web:
     address: ":80"
-    http:
-      redirections:
-        entryPoint:
-          to: websecure
-          scheme: https
   websecure:
     address: ":443"
 
 providers:
-  # File provider only. Docker provider disabled so we do not need to
-  # mount /var/run/docker.sock or deal with Docker API version mismatches.
+  # Directory provider loads all .yml/.yaml files from /etc/traefik/dynamic/.
+  # Docker provider disabled — no /var/run/docker.sock needed.
+  # Local dev:  local.yml + prod.yml  (localhost + junshituan.com routes)
+  # Cloud prod: local.yml + prod.yml  (localhost routes harmless, never match)
   file:
-    filename: /etc/traefik/dynamic.yml
+    directory: /etc/traefik/dynamic
+    watch: true
 
 # TLS certificates and stores are dynamic configuration — declared in
 # dynamic.yml. Traefik ignores tls.* in the static config.
