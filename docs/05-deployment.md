@@ -73,26 +73,26 @@ All APIs route through `portal.demo.com` → same origin as portal pages, no COR
 # Clone on cloud host
 cd /opt/ragpipeline
 
-# Set production domain
+# Copy and edit env file
 cp infrastructure/.env.example infrastructure/.env
 ```
 
 Edit `infrastructure/.env`:
 
 ```bash
-# Required
-DEEPSEEK_API_KEY=sk-your-key-here
-DOMAIN=demo.com
+# Required — fill in your API keys
+DEEPSEEK_API_KEY=sk-your-deepseek-key
+ZHIPU_API_KEY=your-zhipu-api-key
 
-# Let's Encrypt email (for SSL cert notifications)
+# Cloud deployment
+DOMAIN=demo.com
 LETSENCRYPT_EMAIL=admin@demo.com
 
-# Secure secrets (generate: openssl rand -hex 32)
-POSTGRES_PASSWORD=<random-64-char>
-MINIO_SECRET_KEY=<random-32-char>
+# Secrets — change from defaults for production
+# (generate: openssl rand -hex 32)
+POSTGRES_PASSWORD=<random-32-char>
+MINIO_ROOT_PASSWORD=<random-32-char>
 KEYCLOAK_ADMIN_PASSWORD=<random-32-char>
-OUTLINE_SECRET_KEY=<random-64-char>
-OUTLINE_UTILS_SECRET=<random-64-char>
 ```
 
 ### Step 2: Production Compose File
