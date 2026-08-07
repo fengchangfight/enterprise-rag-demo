@@ -2,6 +2,19 @@
 # All routes: existing nginx services + RAG pipeline, unified under Traefik.
 # File-provider only; Docker provider disabled to avoid socket/API issues.
 
+tls:
+  certificates:
+    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.pem
+      keyFile: /etc/letsencrypt/live/junshituan.com/privkey.pem
+
+  # Default certificate served when no SNI match is found and for
+  # all websecure routers that do not specify a different cert.
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /etc/letsencrypt/live/junshituan.com/fullchain.pem
+        keyFile: /etc/letsencrypt/live/junshituan.com/privkey.pem
+
 http:
   # ── Middleware definitions ──
   middlewares:
