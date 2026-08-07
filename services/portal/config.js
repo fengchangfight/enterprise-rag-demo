@@ -21,6 +21,7 @@
       adminer:   'http://localhost:6024',
       grafana:   'http://localhost:6020',
       qdrantAPI: 'http://localhost:6003',     // direct Qdrant HTTP API
+      auth:     'http://localhost:6010',     // Keycloak (direct)
     };
   } else {
     // strip "portal." or "rag." prefix to get base domain
@@ -36,6 +37,7 @@
       adminer:   'https://adminer.' + base,
       grafana:   'https://grafana.' + base,
       qdrantAPI: '/qdrant-api',              // proxied through portal domain
+      auth:     'https://auth.' + base,     // Keycloak dedicated subdomain
     };
   }
 })();

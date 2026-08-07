@@ -166,7 +166,7 @@ body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica N
   <div class="tool-grid">
     <a href="/admin.html" class="tool-card"><div class="t-icon purple">⚙</div><div class="t-info"><h3>RAG Admin</h3><span id="desc-ragadmin">数据源、管线、模型管理</span></div></a>
     <a href="/qdrant-explorer.html" class="tool-card"><div class="t-icon green">V</div><div class="t-info"><h3>Qdrant Explorer</h3><span id="desc-qdrant">向量数据库浏览器</span></div></a>
-    <a href="/realms/acmecorp/account" class="tool-card" target="_blank"><div class="t-icon gray">ID</div><div class="t-info"><h3>SSO Account</h3><span id="desc-sso">身份与账户管理</span></div></a>
+    <a id="link-sso" class="tool-card" target="_blank"><div class="t-icon gray">ID</div><div class="t-info"><h3>SSO Account</h3><span id="desc-sso">身份与账户管理</span></div></a>
   </div>
 
 </div>
@@ -295,6 +295,9 @@ applyTranslations();
 
 // ── Auth ──
 (function() {
+  // Point SSO account link to dedicated Keycloak subdomain
+  document.getElementById('link-sso').href = window.RAG.auth + '/realms/acmecorp/account';
+
   var KC_URL = window.location.origin;
   var keycloak = new Keycloak({
     url: KC_URL, realm: 'acmecorp', clientId: 'portal'
