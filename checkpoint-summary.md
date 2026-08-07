@@ -1,5 +1,33 @@
 # Checkpoint Summary — 2026-08-07
 
+## Cloud Deployment — Traefik 统一网关
+
+### Nginx → Traefik 迁移
+- `infrastructure/traefik/dynamic.yml`: 合并所有路由（现有 www/pgweb/attu + RAG copilot/portal/outline/nextcloud/gitea/adminer）
+- 现有 host 服务通过 `host.docker.internal` 路由，Docker 服务通过内部网络
+- SSL: 使用现有 certbot 证书 (`/etc/letsencrypt/live/junshituan.com/`)，Traefik `tls.stores.default.defaultCertificate`
+- `docker-compose.prod.yml`: 生产 overlay，子域名 SSL labels，`extra_hosts` 访问 host 服务
+- `traefik.yml`: web+websecure entrypoints，HTTP→HTTPS 重定向，docker+file providers
+
+### 环境自适应
+- `services/portal/config.js`: 通过 `window.location.hostname` 自动检测 localhost vs cloud，计算所有服务 URL
+- 三个 portal 页面 (`index.html`, `admin.html`, `qdrant-explorer.html`) 均引入 config.js，zero manual edits
+
+### 内存调优
+- Redpanda: 512M → 256M 默认，`REDPANDA_MEMORY` env 可覆盖
+- Qdrant: 1G → 512M 默认，`QDRANT_MEMORY` env 可覆盖
+
+### 部署流程
+1. `cp .env.example .env` → 填 API keys + domain
+2. `systemctl stop nginx`
+3. `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d`
+4. Portal: `https://portal.junshituan.com`，Copilot: `https://copilot.junshituan.com`
+
+### 已知问题
+- Traefik cert 加载待验证（`tls.stores.default.defaultCertificate` format 可能仍不对）
+- Redpanda/Qdrant 内存需根据 VM 调整
+- `mailpit` 和 `prometheus` 保留（Outline 和 Grafana 依赖）
+
 ## Live Incremental Crawl + Webhook
 
 ### Webhook 接收器
