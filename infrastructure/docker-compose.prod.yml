@@ -22,15 +22,9 @@ services:
       - "80:80"
       - "443:443"
     command:
-      - --api.insecure=false
-      - --providers.docker=true
-      - --providers.file.filename=/etc/traefik/dynamic.yml
-      - --entrypoints.web.address=:80
-      - --entrypoints.web.http.redirections.entrypoint.to=websecure
-      - --entrypoints.websecure.address=:443
+      - --configFile=/etc/traefik/traefik.yml
       - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL required}
       - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
-      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
