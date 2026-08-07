@@ -12,9 +12,12 @@
 #   4. Edit infrastructure/.env with real API keys
 #
 # What this replaces:
-#   nginx certbot → Traefik Let's Encrypt (auto)
+#   nginx certbot → Traefik file-provider (static TLS, no ACME)
 #   nginx *.conf   → dynamic.yml (declarative routing)
 #   Existing 127.0.0.1 services work via host.docker.internal
+#
+# Routing is fully declared in traefik/dynamic.yml; no Docker provider labels
+# are used, so Traefik does not need access to the Docker socket.
 
 services:
   traefik:
@@ -27,76 +30,27 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - /etc/letsencrypt:/etc/letsencrypt:ro
-      - /var/run/docker.sock:/var/run/docker.sock:ro
 
   # ── RAG frontend on subdomains ──
-
-  chat-ui:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.chat-ui.rule: Host(`copilot.${DOMAIN}`)
-      traefik.http.routers.chat-ui.entrypoints: websecure
-      traefik.http.routers.chat-ui.tls: "true"
-
-  portal:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.portal.rule: Host(`portal.${DOMAIN}`) || Host(`rag.${DOMAIN}`)
-      traefik.http.routers.portal.entrypoints: websecure
-      traefik.http.routers.portal.tls: "true"
+  # Routes are declared in traefik/dynamic.yml. Only app-level URL overrides
+  # are kept here.
 
   outline:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.outline.rule: Host(`outline.${DOMAIN}`)
-      traefik.http.routers.outline.entrypoints: websecure
-      traefik.http.routers.outline.tls: "true"
     environment:
       URL: https://outline.${DOMAIN}
 
-  nextcloud:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.nextcloud.rule: Host(`nextcloud.${DOMAIN}`)
-      traefik.http.routers.nextcloud.entrypoints: websecure
-      traefik.http.routers.nextcloud.tls: "true"
-
   gitea:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.gitea.rule: Host(`gitea.${DOMAIN}`)
-      traefik.http.routers.gitea.entrypoints: websecure
-      traefik.http.routers.gitea.tls: "true"
     environment:
       GITEA__server__DOMAIN: gitea.${DOMAIN}
       GITEA__server__ROOT_URL: https://gitea.${DOMAIN}
 
-  adminer:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.adminer.rule: Host(`adminer.${DOMAIN}`)
-      traefik.http.routers.adminer.entrypoints: websecure
-      traefik.http.routers.adminer.tls: "true"
-
   # ── Keycloak on portal domain (same-origin SSO) ──
   keycloak:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.keycloak.rule: Host(`portal.${DOMAIN}`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))
-      traefik.http.routers.keycloak.entrypoints: websecure
-      traefik.http.routers.keycloak.tls: "true"
     environment:
       KC_HOSTNAME: portal.${DOMAIN}
       KC_HOSTNAME_ADMIN: portal.${DOMAIN}
 
   # ── Optional ──
-  grafana:
-    labels:
-      traefik.enable: "true"
-      traefik.http.routers.grafana.rule: Host(`grafana.${DOMAIN}`)
-      traefik.http.routers.grafana.entrypoints: websecure
-      traefik.http.routers.grafana.tls: "true"
-
   redpanda-console:
     profiles: ["debug"]
   jaeger:

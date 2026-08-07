@@ -10,7 +10,8 @@ entryPoints:
     address: ":443"
 
 providers:
-  docker: {}
+  # File provider only. Docker provider disabled so we do not need to
+  # mount /var/run/docker.sock or deal with Docker API version mismatches.
   file:
     filename: /etc/traefik/dynamic.yml
 

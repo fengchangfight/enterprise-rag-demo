@@ -1,5 +1,6 @@
 # ── Traefik Dynamic Configuration ─────────────────────────────────────────────
 # All routes: existing nginx services + RAG pipeline, unified under Traefik.
+# File-provider only; Docker provider disabled to avoid socket/API issues.
 
 http:
   # ── Middleware definitions ──
@@ -11,7 +12,7 @@ http:
           X-Frame-Options: "DENY"
     redirect-www:
       redirectRegex:
-        regex: "^https?://junshituan\\.com(.*)$"
+        regex: "^https?://junshituan\.com(.*)$"
         replacement: "https://www.junshituan.com${1}"
         permanent: true
 
@@ -57,6 +58,57 @@ http:
       entryPoints: ["websecure"]
       tls: {}
       service: attu
+
+    # --- RAG subdomain frontends ---
+    portal:
+      rule: "Host(`portal.junshituan.com`) || Host(`rag.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: portal
+
+    chat-ui:
+      rule: "Host(`copilot.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: chat-ui
+
+    outline:
+      rule: "Host(`outline.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: outline
+
+    nextcloud:
+      rule: "Host(`nextcloud.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: nextcloud
+
+    gitea:
+      rule: "Host(`gitea.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: gitea
+
+    adminer:
+      rule: "Host(`adminer.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: adminer
+
+    grafana:
+      rule: "Host(`grafana.junshituan.com`)"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: grafana
+
+    # --- Keycloak on portal domain (same-origin SSO) ---
+    portal-keycloak:
+      rule: "Host(`portal.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      entryPoints: ["websecure"]
+      tls: {}
+      service: keycloak
+      priority: 100
 
     # --- RAG APIs ---
     ingestion-api:
@@ -113,6 +165,46 @@ http:
         servers:
           - url: "http://host.docker.internal:8001"
         passHostHeader: true
+
+    portal:
+      loadBalancer:
+        servers:
+          - url: "http://portal:80"
+
+    chat-ui:
+      loadBalancer:
+        servers:
+          - url: "http://chat-ui:80"
+
+    outline:
+      loadBalancer:
+        servers:
+          - url: "http://outline:3003"
+
+    nextcloud:
+      loadBalancer:
+        servers:
+          - url: "http://nextcloud:80"
+
+    gitea:
+      loadBalancer:
+        servers:
+          - url: "http://gitea:3004"
+
+    adminer:
+      loadBalancer:
+        servers:
+          - url: "http://adminer:8080"
+
+    keycloak:
+      loadBalancer:
+        servers:
+          - url: "http://keycloak:8080"
+
+    grafana:
+      loadBalancer:
+        servers:
+          - url: "http://grafana:3000"
 
     ingestion-api:
       loadBalancer:
