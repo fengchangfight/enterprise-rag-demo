@@ -373,6 +373,8 @@ services:
     command:
       - --configFile=/etc/traefik/traefik.yml
     ports:
+      - "80:80"
+      - "443:443"
       - "6013:80"
       - "6015:8080"
     volumes:
