@@ -47,9 +47,13 @@ async def _get_pg_pool() -> asyncpg.Pool:
 
 
 async def _ensure_tables():
-    """Create chat tables if they don't exist (idempotent)."""
+    """Create chat tables if they don't exist (idempotent).
+    Drops any accidental type-level entries with the same name first
+    (PostgreSQL confuses types + tables in CREATE TABLE IF NOT EXISTS)."""
     pool = await _get_pg_pool()
     async with pool.acquire() as conn:
+        await conn.execute("DROP TYPE IF EXISTS chat_conversations CASCADE")
+        await conn.execute("DROP TYPE IF EXISTS chat_messages CASCADE")
         await conn.execute("""
             CREATE TABLE IF NOT EXISTS chat_conversations (
                 id UUID PRIMARY KEY,
