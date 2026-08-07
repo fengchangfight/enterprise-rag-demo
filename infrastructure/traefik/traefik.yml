@@ -18,8 +18,8 @@ providers:
 # Mount /etc/letsencrypt from host (read-only).
 tls:
   certificates:
-    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.pem
-      keyFile: /etc/letsencrypt/live/junshituan.com/privkey.pem
+    - certFile: /etc/letsencrypt/live/junshituan.com/fullchain.crt
+      keyFile: /etc/letsencrypt/live/junshituan.com/private.pem
 
 api:
   insecure: true
