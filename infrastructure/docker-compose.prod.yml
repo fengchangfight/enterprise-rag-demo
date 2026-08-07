@@ -51,11 +51,13 @@ services:
       OVERWRITEHOST: nextcloud.${DOMAIN}
       OVERWRITECLIURL: https://nextcloud.${DOMAIN}
 
-  # ── Keycloak on portal domain (same-origin SSO) ──
+  # ── Keycloak (hostname auto-detected from X-Forwarded-* headers) ──
+  # No fixed KC_HOSTNAME — Traefik forwards the Host header, Keycloak derives
+  # the correct public URL for whichever subdomain is used:
+  #   auth.junshituan.com       → dedicated SSO subdomain
+  #   portal.junshituan.com     → same-origin SSO
+  #   copilot.junshituan.com    → same-origin SSO
   keycloak:
-    environment:
-      KC_HOSTNAME: portal.${DOMAIN}
-      KC_HOSTNAME_ADMIN: https://portal.${DOMAIN}
 
   # ── Optional ──
   redpanda-console:
