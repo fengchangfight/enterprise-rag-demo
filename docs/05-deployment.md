@@ -6,186 +6,198 @@
 |----------|---------|---------|
 | Docker | 24+ | Container runtime |
 | Docker Compose | v2.20+ | Multi-container orchestration |
-| RAM | 8 GB+ | All services |
+| RAM | 16 GB+ (local) / 8 GB+ (cloud) | All services |
 | Disk | 50 GB+ | Images + data + model cache |
-| DeepSeek API key | — | LLM provider (litellm → deepseek) |
-| Domain | demo.com | DNS pointing to cloud host IP |
+| DeepSeek API key | — | LLM provider (LiteLLM → DeepSeek) |
+| ZhipuAI API key | — | Embedding provider (zhipu-embedding-2) |
+| Domain (cloud only) | — | DNS pointing to cloud host IP |
 
-## Quick Start (localhost)
+---
+
+## Local Development
+
+Local dev uses **only** `docker-compose.yml` — no overlay, no TLS, no domain.
+Traefik serves `localhost` routes on ports 6013/6015.
+
+### Step 1: Clone and configure
 
 ```bash
 cd ragpipeline
 
-# 1. Set API key
 cp infrastructure/.env.example infrastructure/.env
-# Edit infrastructure/.env → DEEPSEEK_API_KEY=sk-...
-
-# 2. Start
-docker compose -f infrastructure/docker-compose.yml up -d
-
-# 3. Portal
-open http://localhost:6013
+# Edit infrastructure/.env → fill in DEEPSEEK_API_KEY + ZHIPU_API_KEY
+# DOMAIN and LETSENCRYPT_EMAIL are NOT needed for local dev
 ```
 
-## Cloud Deployment
-
-### If You Already Have Nginx
-
-**Step 0: Stop nginx**
+### Step 2: Start all services
 
 ```bash
-systemctl stop nginx
-systemctl disable nginx
+docker compose -f infrastructure/docker-compose.yml up -d
 ```
 
-Traefik replaces nginx entirely: SSL via Let's Encrypt (auto), routing via YAML, static files via Docker. No certbot cron needed.
+### Step 3: Verify
 
-**Existing nginx → Traefik migration:**
+```bash
+# Wait for services (2-3 min first time)
+docker compose -f infrastructure/docker-compose.yml ps
 
-| nginx | Traefik |
-|-------|---------|
-| `server_name www.junshituan.com; location / { proxy_pass :3000; }` | `Host(www...)` → `host.docker.internal:3000` |
-| `server_name www.junshituan.com; location /api/ { proxy_pass :8000; }` | `Host(www...) && PathPrefix(/api/)` → `host.docker.internal:8000` |
-| `server_name pgweb.junshituan.com; proxy_pass :8865;` | `Host(pgweb...)` → `host.docker.internal:8865` |
-| `server_name attu.junshituan.com; proxy_pass :8001;` | `Host(attu...)` → `host.docker.internal:8001` |
-| `ssl_certificate .../letsencrypt/live/...` + certbot cron | Traefik ACME auto |
-| `add_header X-Content-Type-Options nosniff;` | Traefik `secure-headers` middleware |
-
-All existing routes are in `infrastructure/traefik/dynamic.yml`. RAG routes added alongside — no conflict.
-
-### DNS Setup
-
-Point all subdomains to cloud host IP (A records or wildcard `*.demo.com`):
-
-```
-demo.com            → <cloud-host-ip>
-copilot.demo.com    → <cloud-host-ip>
-portal.demo.com     → <cloud-host-ip>
-outline.demo.com    → <cloud-host-ip>
-nextcloud.demo.com  → <cloud-host-ip>
-gitea.demo.com      → <cloud-host-ip>
-adminer.demo.com    → <cloud-host-ip>
+# Health check
+bash scripts/health-check.sh
 ```
 
-### Architecture
+### Local URLs
+
+| Service | URL | Notes |
+|---------|-----|-------|
+| Portal (Home) | `http://localhost:6013` | Through Traefik web entrypoint |
+| Portal (Admin) | `http://localhost:6013/admin.html` | Pipeline editor, data sources |
+| Chat UI | `http://localhost:6013/chat/` | Keycloak SSO |
+| Traefik Dashboard | `http://localhost:6015` | Router/service inspector |
+| Redpanda Console | `http://localhost:6008` | Kafka topics browser |
+| MinIO Console | `http://localhost:6005` | Object storage browser |
+| Keycloak Admin | `http://localhost:6010` | Realm/client/user management |
+| Grafana | `http://localhost:6020` | Metrics dashboards |
+| Jaeger | `http://localhost:6021` | Trace viewer |
+| Adminer (PostgreSQL) | `http://localhost:6024` | DB browser |
+
+### Exposed Ports (localhost only)
+
+| Host Port | Container | Purpose |
+|-----------|-----------|---------|
+| 6000 | postgres:5432 | PostgreSQL |
+| 6002/6003 | qdrant | Vector DB HTTP/gRPC |
+| 6004/6005 | minio | S3 API / Console |
+| 6006 | redpanda:19092 | Kafka external |
+| 6008 | redpanda:18082 | Pandaproxy |
+| 6009 | redpanda-console:8080 | Kafka UI |
+| 6010 | keycloak:8080 | Keycloak (direct, no Traefik) |
+| **6013** | **traefik:80** | **Gateway — all frontends** |
+| **6015** | **traefik:8080** | **Traefik dashboard** |
+| 6016 | litellm:4000 | LLM gateway |
+| 6019 | prometheus:9090 | Metrics |
+| 6020 | grafana:3000 | Dashboards |
+| 6021 | jaeger:16686 | Traces |
+| 6024 | adminer:8080 | DB browser |
+| 6030 | outline:3003 | Wiki (direct) |
+| 6032 | nextcloud:80 | File sync (direct) |
+
+### Traefik Routing (Local)
 
 ```
-Internet
+http://localhost:6013
   │
   ▼
-Traefik (:80/:443) ── Let's Encrypt auto-SSL
+Traefik web entrypoint (:80)
+  │  No TLS. No HTTP→HTTPS redirect for localhost.
   │
-  ├── copilot.demo.com     → chat-ui:80          (Copilot RAG chat)
-  ├── portal.demo.com      → portal:80           (Landing + Admin + Qdrant Explorer)
-  ├── outline.demo.com     → outline:3003        (Wiki)
-  ├── nextcloud.demo.com   → nextcloud:80        (File sync)
-  ├── gitea.demo.com       → gitea:3000          (Code hosting)
-  ├── adminer.demo.com     → adminer:8080        (DB browser)
+  ├── Host(`localhost`)                                  → portal:80
+  ├── Host(`localhost`) && PathPrefix(`/realms`|`/js`|…) → keycloak:8080 (prio 100)
   │
-  └── portal.demo.com/api/v1/*  → backend APIs
-        ├── /api/v1/ingest|sources|documents  → ingestion-api:8100
-        ├── /api/v1/query|chat                → query-api:8200
-        ├── /api/v1/models|pipelines|...      → management-api:8300
-        └── /api/v1/webhooks                  → ingestion-api:8100
+  └── All junshituan.com routers ALSO loaded,
+      but they never match (DNS-based Host() rules).
 ```
 
-All APIs route through `portal.demo.com` → same origin as portal pages, no CORS issues.
+Config files:
+- `infrastructure/traefik/traefik.yml` — static: entrypoints, directory provider
+- `infrastructure/traefik/dynamic/prod.yml` — all junshituan.com routes + TLS
+- `infrastructure/traefik/dynamic/local.yml` — localhost routes (no TLS)
 
-### Step 1: Prepare Environment
+---
+
+## Cloud Production Deployment
+
+Cloud prod uses the **prod overlay**: `docker-compose.yml` + `docker-compose.prod.yml`.
+The overlay:
+- Replaces ports: only `80:80` and `443:443` exposed (no 6013/6015/etc.)
+- Mounts Let's Encrypt certificates
+- Adds `host.docker.internal:host-gateway` for host-level services
+- Sets production Keycloak hostnames
+
+### Prerequisites
+
+1. **Domain DNS**: point all subdomains to cloud host IP:
+   ```
+   junshituan.com        → <cloud-host-ip>
+   www.junshituan.com    → <cloud-host-ip>
+   portal.junshituan.com → <cloud-host-ip>
+   copilot.junshituan.com→ <cloud-host-ip>
+   outline.junshituan.com→ <cloud-host-ip>
+   nextcloud.junshituan.com → <cloud-host-ip>
+   gitea.junshituan.com  → <cloud-host-ip>
+   adminer.junshituan.com→ <cloud-host-ip>
+   grafana.junshituan.com→ <cloud-host-ip>
+   pgweb.junshituan.com  → <cloud-host-ip>
+   attu.junshituan.com   → <cloud-host-ip>
+   ```
+
+2. **Let's Encrypt certificates** already present at `/etc/letsencrypt/live/junshituan.com/`:
+   - `fullchain.crt`
+   - `private.pem`
+
+3. **Firewall**: ports 80 and 443 open (security group / iptables).
+
+4. **Stop existing nginx** (if any):
+   ```bash
+   systemctl stop nginx
+   systemctl disable nginx
+   ```
+   Traefik replaces nginx — no certbot cron, no nginx config to maintain.
+
+### Step 1: Clone and configure
 
 ```bash
-# Clone on cloud host
 cd /opt/ragpipeline
 
-# Copy and edit env file
 cp infrastructure/.env.example infrastructure/.env
 ```
 
 Edit `infrastructure/.env`:
 
 ```bash
-# Required — fill in your API keys
+# ── Required API keys ──
 DEEPSEEK_API_KEY=sk-your-deepseek-key
 ZHIPU_API_KEY=your-zhipu-api-key
 
-# Cloud deployment
-DOMAIN=demo.com
-LETSENCRYPT_EMAIL=admin@demo.com
+# ── Cloud domain ──
+DOMAIN=junshituan.com
+LETSENCRYPT_EMAIL=admin@junshituan.com
 
-# Secrets — change from defaults for production
-# (generate: openssl rand -hex 32)
+# ── Secrets — CHANGE from defaults for production ──
+# Generate: openssl rand -hex 32
 POSTGRES_PASSWORD=<random-32-char>
 MINIO_ROOT_PASSWORD=<random-32-char>
 KEYCLOAK_ADMIN_PASSWORD=<random-32-char>
 ```
 
-### Step 2: Deploy
-
-Both `docker-compose.prod.yml` and `traefik/dynamic.yml` are already in the repo.
-No manual file creation needed.
+### Step 2: Copy data (optional)
 
 ```bash
-# Copy data from local (optional — skip for fresh install)
+# From local machine to cloud host
 rsync -avz ./data/ user@cloud-host:/opt/ragpipeline/data/
+```
 
-# Start (DOMAIN and LETSENCRYPT_EMAIL are read from .env automatically)
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+`./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy for full migration of users, docs, vectors, and configs. Skip for fresh install.
+
+### Step 3: Deploy
+
+```bash
+# Start with prod overlay
+docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml up -d
 
 # Verify
 curl https://portal.junshituan.com/health
 ```
 
-### Step 3: Portal Configuration
-
-Zero manual edits. `config.js` auto-detects environment:
-- **Localhost**: services at `localhost:PORT`
-- **Cloud**: services at `SERVICE.junshituan.com`
-
-All three portal pages (`index.html`, `admin.html`, `qdrant-explorer.html`) include `config.js` and use `window.RAG.*` for URLs. No per-environment file changes needed.
-
 ### Step 4: Keycloak Realm Update
 
-Keycloak OAuth redirect URIs must match production URLs. After first start, update in Keycloak Admin (`https://portal.demo.com/admin/acmecorp/console`):
+After first deploy, Keycloak OAuth redirect URIs must include production URLs.
+Update in Keycloak Admin at `https://portal.junshituan.com/admin/acmecorp/console`:
 
 For each client (`portal`, `rag-api`, `rag-ui`):
-- **Valid Redirect URIs**: `https://portal.demo.com/*`, `https://copilot.demo.com/*`
-- **Web Origins**: `https://portal.demo.com`, `https://copilot.demo.com`
+- **Valid Redirect URIs**: add `https://portal.junshituan.com/*`, `https://copilot.junshituan.com/*`
+- **Web Origins**: add `https://portal.junshituan.com`, `https://copilot.junshituan.com`
 
-Or export realm with `KEYCLOAK_FRONTEND_URL=https://portal.demo.com` and re-import.
-
-### Step 5: Data Source Configuration
-
-After deployment, register data sources with production URLs:
-
-**Nextcloud**:
-```json
-{
-  "name": "Nextcloud",
-  "source_type": "nextcloud",
-  "config": {
-    "base_url": "https://nextcloud.demo.com",
-    "username": "admin",
-    "password": "changeme123",
-    "folders": {"Engineering": "engineering", "Legal": "legal"}
-  }
-}
-```
-
-**Outline Wiki**:
-```json
-{
-  "name": "Outline Wiki",
-  "source_type": "outline",
-  "config": {
-    "api_base_url": "https://outline.demo.com",
-    "public_url": "https://outline.demo.com",
-    "api_token": "<outline-api-key>",
-    "collections": {"Engineering": "engineering", "Legal": "legal"}
-  }
-}
-```
-
-### Service URLs (Production — junshituan.com)
+### Production URLs
 
 | Service | URL | Backend |
 |---------|-----|---------|
@@ -194,40 +206,139 @@ After deployment, register data sources with production URLs:
 | API | `https://www.junshituan.com/api/` | host:8000 |
 | PGWeb | `https://pgweb.junshituan.com` | host:8865 |
 | Attu | `https://attu.junshituan.com` | host:8001 |
-| **RAG (new)** | | |
-| Portal | `https://portal.junshituan.com` | Docker |
-| Copilot | `https://copilot.junshituan.com` | Docker |
+| **RAG** | | |
+| Portal | `https://portal.junshituan.com` | Docker `portal:80` |
+| Copilot Chat | `https://copilot.junshituan.com` | Docker `chat-ui:80` |
 | RAG Admin | `https://portal.junshituan.com/admin.html` | Docker |
 | Qdrant Explorer | `https://portal.junshituan.com/qdrant-explorer.html` | Docker |
-| Outline Wiki | `https://outline.junshituan.com` | Docker |
-| Nextcloud | `https://nextcloud.junshituan.com` | Docker |
-| Gitea | `https://gitea.junshituan.com` | Docker |
-| Adminer | `https://adminer.junshituan.com` | Docker |
-| Keycloak | `https://portal.junshituan.com/realms/...` | Docker |
+| Outline Wiki | `https://outline.junshituan.com` | Docker `outline:3003` |
+| Nextcloud | `https://nextcloud.junshituan.com` | Docker `nextcloud:80` |
+| Gitea | `https://gitea.junshituan.com` | Docker `gitea:3004` |
+| Adminer | `https://adminer.junshituan.com` | Docker `adminer:8080` |
+| Keycloak | `https://portal.junshituan.com/realms/…` | Docker `keycloak:8080` |
+| Grafana | `https://grafana.junshituan.com` | Docker `grafana:3000` |
 
-All HTTPS via Let's Encrypt. Traefik auto-renews certs.
+All HTTPS via existing Let's Encrypt certs. Traefik serves them from static files — no ACME client, no auto-renew. Certificate renewal is handled externally (certbot cron), then Traefik picks up new certs on restart.
 
-### Troubleshooting
+### Traefik Routing (Production)
 
-**Let's Encrypt rate limit**: Use staging first:
-```yaml
---certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
+```
+Internet (:80/:443)
+  │
+  ▼
+Traefik
+  │  web entrypoint (:80)  → HTTP→HTTPS redirect (via force-https middleware)
+  │  websecure entrypoint (:443) → TLS with junshituan.com certs
+  │
+  ├── portal.junshituan.com                 → portal:80
+  ├── copilot.junshituan.com                → chat-ui:80
+  ├── outline.junshituan.com                → outline:3003
+  ├── nextcloud.junshituan.com              → nextcloud:80
+  ├── gitea.junshituan.com                  → gitea:3004
+  ├── adminer.junshituan.com                → adminer:8080
+  ├── grafana.junshituan.com                → grafana:3000
+  ├── www.junshituan.com (!/api/)           → host.docker.internal:3000
+  ├── www.junshituan.com (/api/)            → host.docker.internal:8000
+  ├── pgweb.junshituan.com                  → host.docker.internal:8865
+  ├── attu.junshituan.com                   → host.docker.internal:8001
+  │
+  ├── portal.junshituan.com (/realms|/js|…) → keycloak:8080 (prio 100)
+  ├── copilot.junshituan.com (/realms|/js|…)→ keycloak:8080 (prio 100)
+  │
+  ├── /api/v1/ingest|sources|documents|webhooks → ingestion-api:8100
+  ├── /api/v1/query                            → query-api:8200
+  ├── /api/v1/chat                             → query-api:8200
+  └── /api/v1/models|prompts|pipelines|…       → management-api:8300
 ```
 
-**DNS not propagated**: Verify with `dig outline.demo.com` or `nslookup`.
+**Key difference from local**: `dynamic/local.yml` routes (`Host("localhost")`) are also loaded but never match external traffic — no external request sends `Host: localhost`.
 
-**Portal links broken**: Check `services/portal/*.html` for remaining `localhost` references. The portal is volume-mounted to nginx — edits take effect immediately without rebuild.
+---
 
-**Ports**: Cloud host needs ports 80 and 443 open (firewall/security group).
+## Traefik Config Structure
 
-**Small VM (< 4 GB RAM)**: Set in `.env`:
-```bash
-REDPANDA_MEMORY=128M
-QDRANT_MEMORY=128M
 ```
-Also add swap: `fallocate -l 2G /swapfile && mkswap /swapfile && swapon /swapfile`
+infrastructure/traefik/
+├── traefik.yml              # Static config: entryPoints + directory provider
+├── dynamic/
+│   ├── prod.yml             # Production routes (junshituan.com + TLS)
+│   └── local.yml            # Local dev routes (localhost, no TLS)
+└── certs/                   # Local self-signed certs (not used in routing)
+```
 
-**Data copy**: `./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy the entire directory for a complete migration of users, docs, vectors, and configurations.
+Both files are loaded on BOTH environments via the directory provider. Separation is by `Host()` rule — not by environment-specific file mounts. This keeps config simple and avoids divergence.
+
+| File | Local Dev | Cloud Prod |
+|------|-----------|------------|
+| `prod.yml` | Loaded. DNS routes don't match `localhost`. | Active. All junshituan.com traffic. |
+| `local.yml` | Active. `Host("localhost")` matches. | Loaded. Never matches external traffic. |
+
+### HTTP→HTTPS redirect behavior
+
+| Request | Local Dev | Cloud Prod |
+|---------|-----------|------------|
+| `http://localhost:6013` | Served as HTTP. No redirect. | N/A (port not exposed) |
+| `http://portal.junshituan.com` | N/A (DNS doesn't resolve locally) | 301 → `https://portal.junshituan.com` |
+
+The redirect uses the `force-https` middleware on router `http-to-https` with rule `!Host("localhost")` — all non-localhost HTTP requests get redirected, localhost stays plain HTTP.
+
+---
+
+## Data Source Configuration
+
+### Local Dev
+
+```json
+// Outline
+{
+  "source_type": "outline",
+  "config": {
+    "api_base_url": "http://outline:3003",
+    "public_url": "http://localhost:6030",
+    "api_token": "<outline-api-key>",
+    "collections": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
+
+// Nextcloud
+{
+  "source_type": "nextcloud",
+  "config": {
+    "base_url": "http://nextcloud:80",
+    "username": "admin",
+    "password": "changeme123",
+    "folders": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
+```
+
+### Cloud Prod
+
+```json
+// Outline
+{
+  "source_type": "outline",
+  "config": {
+    "api_base_url": "https://outline.junshituan.com",
+    "public_url": "https://outline.junshituan.com",
+    "api_token": "<outline-api-key>",
+    "collections": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
+
+// Nextcloud
+{
+  "source_type": "nextcloud",
+  "config": {
+    "base_url": "https://nextcloud.junshituan.com",
+    "username": "admin",
+    "password": "changeme123",
+    "folders": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
+```
+
+---
 
 ## Pre-Seeded Users
 
@@ -242,9 +353,81 @@ All passwords: `changeme123`
 | admin | Platform Engineering | rag-admin |
 | auditor.smith | External Audit | viewer |
 
+---
+
+## Memory Tuning
+
+For small VMs (< 4 GB RAM), set in `infrastructure/.env`:
+
+```bash
+REDPANDA_MEMORY=128M
+QDRANT_MEMORY=128M
+```
+
+Also add swap:
+
+```bash
+fallocate -l 2G /swapfile && mkswap /swapfile && swapon /swapfile
+```
+
+---
+
+## Troubleshooting
+
+### Local Dev
+
+**`http://localhost:6013` redirects to `https://localhost`**:
+Check that `traefik/dynamic/local.yml` exists and is mounted. Verify `traefik.yml` uses directory provider (`directory: /etc/traefik/dynamic`), not single-file (`filename:`).
+
+**Portal page loads but APIs fail**:
+Check that all backend services are up: `docker compose -f infrastructure/docker-compose.yml ps`.
+
+**Keycloak SSO redirects to wrong URL**:
+Keycloak client redirect URIs in `realm-export.json` are `http://localhost:6013/*`. If you changed ports or hostnames, update and re-import the realm.
+
+### Cloud Prod
+
+**Let's Encrypt rate limit**:
+Use staging first: change `certFile`/`keyFile` to staging cert paths, or set `caServer` in Traefik ACME config (if using ACME instead of static certs).
+
+**DNS not propagated**:
+Verify with `dig portal.junshituan.com` or `nslookup`.
+
+**Portal links broken**:
+Check `services/portal/*.html` for hardcoded `localhost` references. Portal pages auto-detect environment via `window.location.hostname` — verify on cloud host it resolves to the domain, not localhost.
+
+**Certificate renewal**:
+Traefik loads certs at startup only. After certbot renews, restart Traefik:
+```bash
+docker restart rag-traefik
+```
+Or add a renewal hook at `/etc/letsencrypt/renewal-hooks/deploy/restart-traefik.sh`:
+```bash
+#!/bin/bash
+docker restart rag-traefik
+```
+
+**Small VM OOM**:
+Reduce `REDPANDA_MEMORY=128M` and `QDRANT_MEMORY=128M` in `.env`. Add swap (see Memory Tuning above).
+
+**Data migration**:
+`./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy the entire directory for a complete migration.
+
+---
+
 ## Reset
+
+### Local Dev
+
+```bash
+docker compose -f infrastructure/docker-compose.yml down -v
+rm -rf infrastructure/data/
+```
+
+### Cloud Prod
 
 ```bash
 docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml down -v
-rm -rf ./data/ ./letsencrypt/
+rm -rf ./data/
+# Let's Encrypt certs are at /etc/letsencrypt — do NOT delete unless re-issuing
 ```

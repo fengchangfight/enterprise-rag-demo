@@ -4,6 +4,113 @@
 
 ---
 
+## localhost:6013 自动跳转 HTTPS（2026-08-07）
+
+### 现象
+
+- `http://localhost:6013` 自动 307 重定向到 `https://localhost`
+- 本地开发无法通过 HTTP 访问 portal/chat-ui
+
+### 根因
+
+`traefik.yml` 静态配置中 `web` entrypoint 有**全局** HTTP→HTTPS 重定向：
+
+```yaml
+web:
+  address: ":80"
+  http:
+    redirections:
+      entryPoint:
+        to: websecure
+        scheme: https
+```
+
+`localhost:6013` 映射到 Traefik 容器 `:80` → 全局重定向在 router 匹配**之前**执行 → 所有请求无论 Host 都被踢到 HTTPS。
+
+同时 `dynamic.yml` 中没有 `Host("localhost")` 路由，HTTPS 请求无法匹配任何 router。
+
+### 解法
+
+1. **删除全局重定向**（`traefik.yml`），改为动态路由级重定向。
+2. **拆分配置文件**（`dynamic.yml` → `dynamic/prod.yml` + `dynamic/local.yml`）：
+   - `prod.yml`：生产路由 + `force-https` 中间件 + catch-all 重定向路由（排除 localhost）
+   - `local.yml`：localhost 路由（纯 HTTP，不走 TLS）
+3. **目录 provider** 代替单文件 provider，两个文件同时加载。
+
+### 配置对比
+
+**`traefik.yml`（before / after）**：
+```yaml
+# Before — 全局重定向
+web:
+  address: ":80"
+  http:
+    redirections:
+      entryPoint:
+        to: websecure
+        scheme: https
+
+# After — 无全局重定向
+web:
+  address: ":80"
+```
+
+**`traefik.yml` provider（before / after）**：
+```yaml
+# Before
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+
+# After
+providers:
+  file:
+    directory: /etc/traefik/dynamic
+    watch: true
+```
+
+**路由重定向（`dynamic/prod.yml`）**：
+```yaml
+http-to-https:
+  rule: "!Host(`localhost`)"   # ← 排除 localhost
+  entryPoints: ["web"]
+  middlewares: ["force-https"]
+  service: noop
+  priority: 1
+```
+
+**本地路由（`dynamic/local.yml`）**：
+```yaml
+localhost-portal:
+  rule: "Host(`localhost`)"
+  entryPoints: ["web"]          # ← 走 web，不跳转
+  service: portal
+```
+
+### 当前文件结构
+
+```
+infrastructure/traefik/
+├── traefik.yml           # 静态配置：两个 entrypoint + 目录 provider
+├── dynamic/
+│   ├── prod.yml          # 生产路由（junshituan.com + TLS）
+│   └── local.yml         # 本地路由（localhost，无 TLS）
+```
+
+### 验证
+
+```bash
+# 本地
+curl -v http://localhost:6013/ 2>&1 | head -5
+# 应返回 200（不跳转）
+
+# 云主机
+curl -v http://portal.junshituan.com/ 2>&1 | head -5
+# 应返回 301 → https://portal.junshituan.com/
+```
+
+---
+
 ## Traefik 统一网关 SSL 证书配置（2026-08-07）
 
 ### 现象

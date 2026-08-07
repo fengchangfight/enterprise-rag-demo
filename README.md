@@ -22,7 +22,7 @@ with document/chunk content stored in PostgreSQL.
 
 See [docs/01-architecture.md](docs/01-architecture.md) for full architecture.
 
-## Quick Start
+## Quick Start (Local Dev)
 
 ### Prerequisites
 - Docker 24+ & Docker Compose v2
@@ -46,9 +46,21 @@ docker compose -f infrastructure/docker-compose.yml ps
 bash scripts/health-check.sh
 ```
 
+### Cloud Production
+
+```bash
+# On cloud host with domain DNS configured:
+cp infrastructure/.env.example infrastructure/.env
+# Fill in API keys + DOMAIN + LETSENCRYPT_EMAIL
+
+docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml up -d
+```
+
+See [docs/05-deployment.md](docs/05-deployment.md) for full deployment guide.
+
 ### Quick Ingestion & Query
 
-All APIs go through the Traefik gateway at `http://localhost:6013`.
+All APIs go through the Traefik gateway at `http://localhost:6013` (local) or `https://portal.junshituan.com` (cloud).
 The same flows are available in the **RAG Admin** page (see UI Access below).
 
 ```bash
@@ -182,9 +194,12 @@ tag-based filtering, applied as a **pre-filter** at retrieval time:
 
 ## UI Access
 
+### Local Dev (http://localhost)
+
 | UI | URL | Credentials |
 |----|-----|-------------|
-| RAG Admin (portal) | http://localhost:6013/admin.html | — (POC, no auth) |
+| Portal (Home) | http://localhost:6013 | — |
+| RAG Admin | http://localhost:6013/admin.html | Keycloak SSO |
 | Chat UI | http://localhost:6013/chat/ | Keycloak SSO |
 | Traefik Dashboard | http://localhost:6015 | — |
 | Redpanda Console | http://localhost:6008 | — |
@@ -193,6 +208,15 @@ tag-based filtering, applied as a **pre-filter** at retrieval time:
 | Grafana | http://localhost:6020 | admin / changeme_grafana_2024 |
 | Jaeger | http://localhost:6021 | — |
 | Adminer (PostgreSQL) | http://localhost:6024 | ragadmin / changeme_rag_2024 |
+
+### Cloud Prod (https://*.junshituan.com)
+
+| UI | URL | Credentials |
+|----|-----|-------------|
+| Portal (Home) | https://portal.junshituan.com | — |
+| Chat UI | https://copilot.junshituan.com | Keycloak SSO |
+| RAG Admin | https://portal.junshituan.com/admin.html | Keycloak SSO |
+| Keycloak Admin | https://portal.junshituan.com/admin | admin / changeme_keycloak_2024 |
 
 ## Project Structure
 

@@ -1,5 +1,78 @@
 # Checkpoint Summary — 2026-08-07
 
+## Traefik 本地/生产配置分离 + localhost HTTPS 重定向修复（2026-08-07）
+
+### 问题
+1. `http://localhost:6013` 自动跳到 `https://localhost`，本地无法访问 portal。
+2. `dynamic.yml` 一份文件兼本地和生产路由，耦合不清。
+
+### 根因
+`traefik.yml` 中 `web` entrypoint 有全局 HTTP→HTTPS 重定向，在 router 匹配之前执行，所有 localhost 请求被强制跳转 HTTPS。
+
+### 解法
+1. `traefik.yml`：删除全局 `redirections`，改为动态路由级重定向。
+2. 拆分 `dynamic.yml` → `traefik/dynamic/prod.yml` + `traefik/dynamic/local.yml`。
+3. `traefik.yml` provider 从 `filename` 改为 `directory: /etc/traefik/dynamic`。
+4. `prod.yml`：添加 `force-https` 中间件 + `http-to-https` catch-all 路由（`!Host("localhost")`）。
+5. `local.yml`：添加 `localhost-portal` + `localhost-keycloak` 路由（纯 HTTP）。
+6. `docker-compose.yml`：volume 从文件挂载改为目录挂载 `./traefik/dynamic:/etc/traefik/dynamic`。
+
+### 文件变更
+- `infrastructure/traefik/traefik.yml`：删全局重定向，改目录 provider
+- `infrastructure/traefik/dynamic/prod.yml`（新）：所有生产路由 + force-https
+- `infrastructure/traefik/dynamic/local.yml`（新）：localhost 路由
+- `infrastructure/traefik/dynamic.yml`：已删除
+- `infrastructure/docker-compose.yml`：volume 改为目录挂载
+- `docs/05-deployment.md`：完整重写，区分本地/云主机两种启动方式
+- `README.md`：Quick Start 和 UI Access 分开本地/云端
+- `docs/problemsolving.md`：新增 localhost HTTPS 重定向排查条目
+
+### 环境隔离
+
+| | 本地 `docker compose up -d` | 云主机 `docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d` |
+|---|---|---|
+| 暴露端口 | 80, 443, 6013, 6015 | 80, 443 |
+| localhost 路由 | ✅ `local.yml` | 加载但不匹配 |
+| 域名路由 | 加载但不解析 | ✅ `prod.yml` |
+| HTTP→HTTPS | localhost 不走 | 所有域名强制跳转 |
+
+---
+
+## Portal keycloak.js 502 修复（2026-08-07）
+
+### 问题
+`https://portal.junshituan.com/js/keycloak.js` 返回 502，导致 portal 页面 Keycloak SSO 初始化失败：
+```
+GET https://portal.junshituan.com/js/keycloak.js net::ERR_ABORTED 502
+Uncaught ReferenceError: Keycloak is not defined
+```
+
+### 根因
+Traefik 进程缓存了旧版 routing table，未加载 `portal-keycloak` router。`/js/*` 请求被 `portal` router 捕获并转发到 nginx（`http://portal:80`），但 nginx 不托管 `keycloak.js`，返回 404。Traefik 侧表现为 502。
+
+`dynamic.yml` 已正确定义 `portal-keycloak` router：
+```yaml
+portal-keycloak:
+  rule: "Host(`portal.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+  entryPoints: ["websecure"]
+  tls: {}
+  service: keycloak
+  priority: 100
+```
+
+### 解法
+重启 Traefik 容器强制从 `dynamic.yml` 重载配置：
+```bash
+docker restart rag-traefik
+```
+
+### 验证
+- Traefik API 确认 `portal-keycloak@file` router 已加载（priority 100，websecure entrypoint）
+- Keycloak 正常托管 `/js/keycloak.js`（Keycloak JS adapter）
+- 重启后 portal 页面 Keycloak SSO 恢复正常
+
+---
+
 ## Traefik SSL 证书问题彻底解决（2026-08-07 晚间）
 
 ### 根因链
