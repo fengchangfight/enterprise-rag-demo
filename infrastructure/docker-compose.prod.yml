@@ -48,7 +48,7 @@ services:
   keycloak:
     environment:
       KC_HOSTNAME: portal.${DOMAIN}
-      KC_HOSTNAME_ADMIN: portal.${DOMAIN}
+      KC_HOSTNAME_ADMIN: https://portal.${DOMAIN}
 
   # ── Optional ──
   redpanda-console:
