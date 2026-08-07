@@ -1,4 +1,71 @@
-# Checkpoint Summary — 2026-08-06
+# Checkpoint Summary — 2026-08-07
+
+## Live Incremental Crawl + Webhook
+
+### Webhook 接收器
+- 新增 `services/ingestion-api/internal/handlers/webhooks.go`
+- `POST /api/v1/webhooks/outline?tenant_id=...&source_id=...`（无需 auth）
+- 创建/更新事件 → batcher（5s 窗口去重 + 批量合并）→ 增量 crawl job
+- 删除事件 → 立即从 PG + Qdrant 删除文档
+- 新增 `FindDocumentByRef` store 方法
+
+### Runner 增量支持
+- `runner.go`：`filter.refs` → 跳过 ListDiscover，直接 `FetchByRef` 逐个拉取
+- 与 failed 模式共用 `fetchByRefs`（重命名自 `fetchFailedRefs`）
+- Traefik 路由：`/api/v1/webhooks` → ingestion-api
+
+### Portal 国际化 + UI
+- `index.html` 默认中文，支持切换英文（localStorage 持久化）
+- 新增 `qdrant-explorer.html`：Keycloak 鉴权 + rag-admin 角色门控、collection/points 浏览
+- Admin navbar 增加 Qdrant + tenant 链接
+- 删除 source type bindings 面板（per-instance pipeline 在 modal 中配置）
+
+### 文档
+- `docs/05-deployment.md`：完整 cloud 部署指南（demo.com 子域名 + Let's Encrypt SSL）
+- `infrastructure/docker-compose.prod.yml`：生产 overlay（SSL + 子域名路由）
+- `infrastructure/traefik/dynamic.prod.yml`：生产 Traefik 路由
+
+## Backup Context — 2026-08-06
+
+---
+
+## Admin Portal 修复与改进
+
+### 1. Source Type Default Pipeline 区块重构
+- 移除 "use tenant default" 空选项，改为自动选中 tenant default pipeline。
+- 将 source-type binding 面板从 Ingestion Pipelines 区块分离为独立 "Source Type Default Pipeline" 区块。
+- 标签改为 "default for new {type} sources"，明确这是新建 instance 时的默认值，不影响已有 sources。
+- 新建 data source 时，pipeline 下拉框优先选 source-type binding，fallback 到 tenant default。
+
+### 2. Data Sources 安全改进
+- `deleteSource()` 新增 `confirm()` 对话框，提示会级联删除 documents/chunks/Qdrant vectors。
+
+### 3. Nextcloud connector 下载修复
+- **Bug**: `walk()` 将 WebDAV PROPFIND 返回的相对路径（如 `/remote.php/dav/files/admin/...`）存入 metadata。`Fetch()` → `download()` 直接传给 `http.NewRequestWithContext`，无 scheme/host 导致 `unsupported protocol scheme ""`。
+- **Fix**: `nextcloud_connector.go:download()` 对无 `http://`/`https://` 前缀的 href 自动 prepend `c.baseURL`。
+- `rag-ingestion-api` 已 rebuild 并重启。
+
+### 4. 数据清理
+- 清空 documents (10)、chunks (13)、ingestion_jobs (2)、Qdrant main collection。
+- 保留 2 个 data_sources 和 semantic cache collection。
+- Kafka topics 删除并自动重建。
+
+### 5. 全量 Crawl（完成）
+- Outline: ✅ 230/230，0 失败。
+- Nextcloud: ✅ 1004/1004，0 失败（修复 `unsupported protocol scheme ""` 后首次全量成功）。
+- 总计: 1,234 docs, ~36k+ chunks, 2 Qdrant collections（general + outline）。
+
+### 6. Portal 首页重设计
+- 深色主题，Copilot 作为 Hero 卡片置顶，带 glow 动画。
+- 数据源（Outline/Gitea/Nextcloud）独立区块。
+- 国际化：默认中文，支持切换英文（localStorage 持久化）。
+- Qdrant Explorer 链接加入 admin navbar。
+
+### 7. Qdrant Explorer 页面
+- 新建 `qdrant-explorer.html`，Keycloak 鉴权 + rag-admin 角色门控。
+- 浏览 collection、查看 points payload，支持删除 collection。
+
+---
 
 ## 重构：移除 pipeline_registry 版本化，改为 stable ID + crawl-time snapshot
 

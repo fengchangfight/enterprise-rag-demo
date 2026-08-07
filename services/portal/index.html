@@ -1,124 +1,324 @@
 <!DOCTYPE html>
-<html lang="en">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>AcmeCorp — Internal Portal</title>
+<html lang="zh-CN">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>AcmeCorp — 企业 RAG 平台</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#f0f2f5;color:#1a1a2e;min-height:100vh}
-.topbar{background:#1a1a2e;color:#fff;padding:0 32px;height:56px;display:flex;align-items:center;justify-content:space-between}
-.topbar .logo{font-size:20px;font-weight:700;letter-spacing:-0.5px}
-.topbar .logo span{color:#6c5ce7}
-.topbar .user-info{display:flex;align-items:center;gap:12px;font-size:14px}
-.topbar .avatar{width:32px;height:32px;border-radius:50%;background:#6c5ce7;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:14px;color:#fff}
-.topbar .dept{font-size:11px;color:#aaa}
-.topbar .logout-btn{background:none;border:1px solid rgba(255,255,255,.3);color:#fff;padding:5px 14px;border-radius:4px;cursor:pointer;font-size:12px}
-.topbar .logout-btn:hover{background:rgba(255,255,255,.1)}
-.hero{background:linear-gradient(135deg,#1a1a2e 0%,#16213e 50%,#0f3460 100%);color:#fff;padding:48px 32px;text-align:center}
-.hero h1{font-size:32px;margin-bottom:8px}
-.hero p{font-size:16px;opacity:0.8}
-.container{max-width:1100px;margin:-24px auto 40px;padding:0 32px}
-.section-title{font-size:14px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#666;margin:32px 0 16px;padding-left:4px}
-.app-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
-.app-card{background:#fff;border-radius:10px;padding:24px;text-decoration:none;color:#1a1a2e;box-shadow:0 1px 3px rgba(0,0,0,.08);transition:transform .15s,box-shadow .15s;display:flex;align-items:flex-start;gap:16px}
-.app-card:hover{transform:translateY(-2px);box-shadow:0 4px 12px rgba(0,0,0,.12)}
-.app-card .icon{width:44px;height:44px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;color:#fff}
-.app-card .info h3{font-size:15px;margin-bottom:4px;color:#1a1a2e}
-.app-card .info p{font-size:12px;color:#888;line-height:1.4}
-.icon-wiki{background:#2e7d32}.icon-code{background:#e65100}.icon-copilot{background:linear-gradient(135deg,#6c5ce7,#a29bfe)}.icon-data{background:#1565c0}.icon-monitor{background:#c62828}.icon-trace{background:#7b1fa2}.icon-storage{background:#00695c}.icon-messages{background:#f57f17}.icon-admin{background:#37474f}
-.copilot-glow{animation:pulse 2s infinite;border-radius:10px;width:44px;height:44px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;color:#fff;background:linear-gradient(135deg,#6c5ce7,#a29bfe)}
-@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(108,92,231,.4)}50%{box-shadow:0 0 0 8px rgba(108,92,231,0)}}
-.loading{display:flex;align-items:center;justify-content:center;height:200px;color:#888;font-size:16px}
-footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,"Microsoft YaHei","PingFang SC",sans-serif;background:#0a0a14;color:#e0e0e0;min-height:100vh}
+
+/* ── Topbar ── */
+.topbar{background:rgba(10,10,20,.92);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(108,92,231,.15);padding:0 40px;height:60px;display:flex;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:100}
+.topbar .brand{display:flex;align-items:center;gap:12px}
+.topbar .logo-svg{width:34px;height:34px}
+.topbar .logo-text{font-size:18px;font-weight:700;letter-spacing:-.3px;color:#fff}
+.topbar .logo-text span{background:linear-gradient(135deg,#6c5ce7,#a29bfe);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.topbar .user-info{display:flex;align-items:center;gap:14px;font-size:13px}
+.topbar .avatar{width:34px;height:34px;border-radius:50%;background:linear-gradient(135deg,#6c5ce7,#8b7cf0);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:14px;color:#fff;flex-shrink:0}
+.topbar .logout-btn{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);color:#aaa;padding:6px 16px;border-radius:6px;cursor:pointer;font-size:12px;font-family:inherit;transition:all .2s}
+.topbar .logout-btn:hover{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.3)}
+.lang-btn{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.15);color:#aaa;padding:6px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-family:inherit;transition:all .2s;display:flex;align-items:center;gap:4px}
+.lang-btn:hover{background:rgba(255,255,255,.12);color:#fff;border-color:rgba(255,255,255,.3)}
+.lang-btn.active{background:rgba(108,92,231,.2);border-color:rgba(108,92,231,.4);color:#a29bfe}
+
+/* ── Hero ── */
+.hero{padding:64px 40px 56px;text-align:center;position:relative;overflow:hidden}
+.hero::before{content:'';position:absolute;top:-120px;left:50%;transform:translateX(-50%);width:600px;height:600px;background:radial-gradient(circle,rgba(108,92,231,.12) 0%,transparent 70%);pointer-events:none}
+.hero h1{font-size:36px;font-weight:800;letter-spacing:-1px;margin-bottom:10px;position:relative}
+.hero h1 .gradient{background:linear-gradient(135deg,#6c5ce7 0%,#a29bfe 50%,#74b9ff 100%);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.hero .sub{font-size:15px;color:#888;position:relative}
+
+/* ── Stats row ── */
+.stats-row{display:flex;justify-content:center;gap:40px;padding:0 40px 32px;flex-wrap:wrap}
+.stat-item{text-align:center}
+.stat-num{font-size:28px;font-weight:800;color:#fff}
+.stat-label{font-size:11px;color:#666;text-transform:uppercase;letter-spacing:1px;margin-top:4px}
+.stat-item .stat-icon{font-size:14px;margin-bottom:4px}
+
+/* ── Container ── */
+.container{max-width:1100px;margin:0 auto;padding:0 40px 48px}
+
+/* ── Section ── */
+.section-header{display:flex;align-items:center;gap:10px;margin:40px 0 20px}
+.section-header .line{flex:1;height:1px;background:rgba(255,255,255,.06)}
+.section-header .label{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:2px;color:#555;white-space:nowrap}
+
+/* ── Copilot hero card ── */
+.copilot-hero{background:linear-gradient(135deg,rgba(108,92,231,.12) 0%,rgba(74,58,183,.08) 50%,rgba(9,132,227,.06) 100%);border:1px solid rgba(108,92,231,.25);border-radius:16px;padding:40px;display:flex;align-items:center;gap:32px;cursor:pointer;text-decoration:none;color:inherit;transition:all .3s;position:relative;overflow:hidden}
+.copilot-hero::after{content:'';position:absolute;top:-80px;right:-80px;width:280px;height:280px;background:radial-gradient(circle,rgba(108,92,231,.18) 0%,transparent 70%);pointer-events:none}
+.copilot-hero:hover{border-color:rgba(108,92,231,.5);transform:translateY(-2px);box-shadow:0 8px 40px rgba(108,92,231,.15)}
+.copilot-hero .c-icon{width:72px;height:72px;border-radius:18px;background:linear-gradient(135deg,#6c5ce7,#a29bfe);display:flex;align-items:center;justify-content:center;font-size:30px;flex-shrink:0;position:relative;z-index:1;animation:pulse-glow 2.5s infinite}
+@keyframes pulse-glow{0%,100%{box-shadow:0 0 0 0 rgba(108,92,231,.4)}50%{box-shadow:0 0 0 16px rgba(108,92,231,0)}}
+.copilot-hero .c-body{position:relative;z-index:1}
+.copilot-hero h2{font-size:22px;font-weight:700;margin-bottom:6px;color:#fff}
+.copilot-hero p{font-size:13px;color:#999;line-height:1.5;max-width:460px}
+.copilot-hero .c-tag{display:inline-block;margin-top:10px;padding:3px 10px;border-radius:12px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:1px;background:rgba(108,92,231,.2);color:#a29bfe}
+.copilot-hero .c-arrow{position:absolute;right:32px;top:50%;transform:translateY(-50%);font-size:28px;color:rgba(255,255,255,.2);transition:all .3s}
+.copilot-hero:hover .c-arrow{color:#a29bfe;right:24px}
+
+/* ── Data source grid ── */
+.ds-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:16px}
+.ds-card{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:24px;text-decoration:none;color:inherit;transition:all .25s;display:flex;align-items:flex-start;gap:16px;position:relative}
+.ds-card:hover{background:rgba(255,255,255,.05);border-color:rgba(255,255,255,.12);transform:translateY(-2px);box-shadow:0 6px 24px rgba(0,0,0,.3)}
+.ds-card .ds-icon{width:42px;height:42px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;flex-shrink:0;color:#fff}
+.ds-card .ds-info h3{font-size:14px;font-weight:600;color:#ddd;margin-bottom:4px}
+.ds-card .ds-info p{font-size:12px;color:#777;line-height:1.5}
+.ds-card .ds-arrow{position:absolute;right:20px;top:50%;transform:translateY(-50%);color:rgba(255,255,255,.1);font-size:18px;transition:all .2s}
+.ds-card:hover .ds-arrow{color:rgba(255,255,255,.4)}
+.ds-icon.outline{background:#2d7d46}
+.ds-icon.gitea{background:#e05d20}
+.ds-icon.nextcloud{background:#1a7cc4}
+
+/* ── Tool grid ── */
+.tool-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+.tool-card{background:rgba(255,255,255,.02);border:1px solid rgba(255,255,255,.04);border-radius:10px;padding:18px 20px;text-decoration:none;color:inherit;transition:all .2s;display:flex;align-items:center;gap:14px}
+.tool-card:hover{background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.1)}
+.tool-card .t-icon{width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;font-size:15px;flex-shrink:0;color:#fff;font-weight:700;font-size:13px}
+.tool-card .t-info h3{font-size:13px;font-weight:600;color:#ccc}
+.tool-card .t-info span{font-size:11px;color:#666;display:block;margin-top:2px}
+.t-icon.red{background:rgba(198,40,40,.3)}.t-icon.amber{background:rgba(245,127,23,.25)}.t-icon.teal{background:rgba(0,105,92,.3)}.t-icon.gray{background:rgba(55,71,79,.4)}.t-icon.blue{background:rgba(21,101,192,.3)}.t-icon.purple{background:rgba(108,92,231,.3)}.t-icon.green{background:rgba(46,125,50,.25)}
+
+/* ── Footer ── */
+.footer{text-align:center;padding:32px;border-top:1px solid rgba(255,255,255,.04);color:#555;font-size:11px}
+.footer span{color:#6c5ce7}
+
+@media(max-width:640px){
+  .topbar{padding:0 20px}
+  .hero{padding:48px 20px 40px}
+  .hero h1{font-size:26px}
+  .copilot-hero{flex-direction:column;padding:28px;gap:20px}
+  .copilot-hero .c-arrow{display:none}
+  .container{padding:0 20px 32px}
+  .ds-grid{grid-template-columns:1fr}
+  .stats-row{gap:24px}
+}
 </style></head>
 <body>
 
 <div class="topbar">
-  <div class="logo">Acme<span>Corp</span> — Internal Portal</div>
+  <div class="brand">
+    <svg class="logo-svg" viewBox="0 0 34 34" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <rect width="34" height="34" rx="8" fill="url(#lg)"/>
+      <path d="M8 24V12l7 8 5-6 6 10H8z" fill="#fff" opacity=".95"/>
+      <defs><linearGradient id="lg" x1="0" y1="0" x2="34" y2="34"><stop stop-color="#6c5ce7"/><stop offset="1" stop-color="#4834d4"/></linearGradient></defs>
+    </svg>
+    <div class="logo-text">Acme<span>Corp</span></div>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <button class="lang-btn active" id="lang-zh" onclick="setLang('zh')">中</button>
+    <button class="lang-btn" id="lang-en" onclick="setLang('en')">EN</button>
+  </div>
   <div class="user-info" id="user-info">
-    <span id="loading-text">Loading...</span>
+    <span style="color:#666;font-size:12px">加载中…</span>
   </div>
 </div>
 
 <div class="hero">
-  <h1 id="welcome-msg">Welcome to AcmeCorp</h1>
-  <p id="welcome-sub">Loading your dashboard...</p>
+  <h1 id="greeting"><span class="gradient">企业 RAG 平台</span></h1>
+  <p class="sub" id="sub">AI 驱动的企业知识检索 — 跨所有数据源一站式搜索</p>
 </div>
+
+<div class="stats-row" id="stats-row"></div>
 
 <div class="container" id="app-container" style="display:none">
 
-<div class="section-title">Productivity</div>
-<div class="app-grid">
-  <a href="http://localhost:6030" class="app-card" target="_blank">
-    <div class="icon icon-wiki">W</div>
-    <div class="info"><h3>Outline Wiki</h3><p>Policies, runbooks, postmortems, onboarding docs</p></div>
+  <!-- ── Copilot ── -->
+  <a href="/copilot" class="copilot-hero">
+    <div class="c-icon">◆</div>
+    <div class="c-body">
+      <h2>Copilot — AI 知识助手</h2>
+      <p>用自然语言提问，基于企业文档获取带引用的精准答案 — 覆盖 Wiki、文件库、代码仓库。</p>
+      <span class="c-tag">RAG 驱动</span>
+    </div>
+    <span class="c-arrow">→</span>
   </a>
-  <a href="http://localhost:6031" class="app-card" target="_blank">
-    <div class="icon icon-code">G</div>
-    <div class="info"><h3>Gitea</h3><p>Repositories, issues, wikis, pull requests</p></div>
-  </a>
-  <a href="http://localhost:6032" class="app-card" target="_blank">
-    <div class="icon icon-data">N</div>
-    <div class="info"><h3>Nextcloud</h3><p>File sync, sharing &amp; team documents</p></div>
-  </a>
-  <a href="/copilot" class="app-card">
-    <div class="copilot-glow">AI</div>
-    <div class="info"><h3>Copilot</h3><p>AI-powered enterprise knowledge assistant</p></div>
-  </a>
-</div>
 
-<div class="section-title">Data & Infrastructure</div>
-<div class="app-grid">
-  <a href="http://localhost:6005" class="app-card" target="_blank">
-    <div class="icon icon-storage">S3</div>
-    <div class="info"><h3>MinIO Storage</h3><p>Document object storage & backups</p></div>
-  </a>
-  <a href="http://localhost:6024" class="app-card" target="_blank">
-    <div class="icon icon-data">DB</div>
-    <div class="info"><h3>Adminer</h3><p>PostgreSQL database browser</p></div>
-  </a>
-  <a href="http://localhost:6009" class="app-card" target="_blank">
-    <div class="icon icon-messages">MQ</div>
-    <div class="info"><h3>Redpanda Console</h3><p>Kafka message queue monitor</p></div>
-  </a>
-</div>
+  <!-- ── Data Sources ── -->
+  <div class="section-header"><div class="line"></div><span class="label" id="sec-ds">已接入数据源</span><div class="line"></div></div>
+  <div class="ds-grid">
+    <a href="http://localhost:6030" class="ds-card" target="_blank">
+      <div class="ds-icon outline">W</div>
+      <div class="ds-info"><h3>Outline Wiki</h3><p id="desc-outline">团队知识库 — 政策、运维手册、工程文档、法律参考</p></div>
+      <span class="ds-arrow">→</span>
+    </a>
+    <a href="http://localhost:6031" class="ds-card" target="_blank">
+      <div class="ds-icon gitea">G</div>
+      <div class="ds-info"><h3>Gitea</h3><p id="desc-gitea">代码仓库、Issue 追踪、Pull Request 与项目 Wiki</p></div>
+      <span class="ds-arrow">→</span>
+    </a>
+    <a href="http://localhost:6032" class="ds-card" target="_blank">
+      <div class="ds-icon nextcloud">N</div>
+      <div class="ds-info"><h3>Nextcloud</h3><p id="desc-nextcloud">企业文件同步与共享 — 文档、表格、PDF</p></div>
+      <span class="ds-arrow">→</span>
+    </a>
+  </div>
 
-<div class="section-title">Observability</div>
-<div class="app-grid">
-  <a href="http://localhost:6020" class="app-card" target="_blank">
-    <div class="icon icon-monitor">G</div>
-    <div class="info"><h3>Grafana</h3><p>Dashboards: RAG metrics, ingestion health, security</p></div>
-  </a>
-  <a href="http://localhost:6021" class="app-card" target="_blank">
-    <div class="icon icon-trace">J</div>
-    <div class="info"><h3>Jaeger</h3><p>Distributed tracing for query debugging</p></div>
-  </a>
-</div>
+  <!-- ── Infrastructure ── -->
+  <div class="section-header"><div class="line"></div><span class="label" id="sec-infra">基础设施</span><div class="line"></div></div>
+  <div class="tool-grid">
+    <a href="http://localhost:6005" class="tool-card" target="_blank"><div class="t-icon teal">S3</div><div class="t-info"><h3>MinIO</h3><span id="desc-minio">对象存储</span></div></a>
+    <a href="http://localhost:6024" class="tool-card" target="_blank"><div class="t-icon blue">DB</div><div class="t-info"><h3>Adminer</h3><span id="desc-adminer">PostgreSQL 浏览器</span></div></a>
+    <a href="http://localhost:6009" class="tool-card" target="_blank"><div class="t-icon amber">MQ</div><div class="t-info"><h3>Redpanda Console</h3><span id="desc-redpanda">Kafka 消息监控</span></div></a>
+    <a href="http://localhost:6020" class="tool-card" target="_blank"><div class="t-icon red">G</div><div class="t-info"><h3>Grafana</h3><span id="desc-grafana">指标与仪表盘</span></div></a>
+    <a href="http://localhost:6021" class="tool-card" target="_blank"><div class="t-icon purple">J</div><div class="t-info"><h3>Jaeger</h3><span id="desc-jaeger">分布式链路追踪</span></div></a>
+  </div>
 
-<div class="section-title">Administration</div>
-<div class="app-grid">
-  <a href="/realms/acmecorp/account" class="app-card" target="_blank">
-    <div class="icon icon-admin">ID</div>
-    <div class="info"><h3>SSO Account</h3><p>Manage your AcmeCorp identity & profile</p></div>
-  </a>
-  <a href="/admin.html" class="app-card">
-    <div class="icon icon-admin">RAG</div>
-    <div class="info"><h3>RAG Admin</h3><p>Sources, ingestion jobs, documents, pipelines &amp; models</p></div>
-  </a>
-</div>
+  <!-- ── Administration ── -->
+  <div class="section-header"><div class="line"></div><span class="label" id="sec-admin">管理</span><div class="line"></div></div>
+  <div class="tool-grid">
+    <a href="/admin.html" class="tool-card"><div class="t-icon purple">⚙</div><div class="t-info"><h3>RAG Admin</h3><span id="desc-ragadmin">数据源、管线、模型管理</span></div></a>
+    <a href="/qdrant-explorer.html" class="tool-card"><div class="t-icon green">V</div><div class="t-info"><h3>Qdrant Explorer</h3><span id="desc-qdrant">向量数据库浏览器</span></div></a>
+    <a href="/realms/acmecorp/account" class="tool-card" target="_blank"><div class="t-icon gray">ID</div><div class="t-info"><h3>SSO Account</h3><span id="desc-sso">身份与账户管理</span></div></a>
+  </div>
 
 </div>
 
-<footer>AcmeCorp Internal Portal &copy; 2026 — For authorized personnel only</footer>
+<div class="footer" id="footer">Acme<span>Corp</span> 企业 RAG 平台 &copy; 2026 — 仅限授权人员使用</div>
 
 <script src="/js/keycloak.js"></script>
 <script>
-(function() {
-  var KC_URL = window.location.origin;  // http://localhost:6013
+// ── i18n ──
+var I18N = {
+  zh: {
+    title: 'AcmeCorp — 企业 RAG 平台',
+    loading: '加载中…',
+    signOut: '退出登录',
+    greeting: '欢迎回来，',
+    heroFallback: '企业 RAG 平台',
+    subFallback: 'AI 驱动的企业知识检索 — 跨所有数据源一站式搜索',
+    copilotTitle: 'Copilot — AI 知识助手',
+    copilotDesc: '用自然语言提问，基于企业文档获取带引用的精准答案 — 覆盖 Wiki、文件库、代码仓库。',
+    copilotTag: 'RAG 驱动',
+    secDS: '已接入数据源',
+    secInfra: '基础设施',
+    secAdmin: '管理',
+    descOutline: '团队知识库 — 政策、运维手册、工程文档、法律参考',
+    descGitea: '代码仓库、Issue 追踪、Pull Request 与项目 Wiki',
+    descNextcloud: '企业文件同步与共享 — 文档、表格、PDF',
+    descMinio: '对象存储',
+    descAdminer: 'PostgreSQL 浏览器',
+    descRedpanda: 'Kafka 消息监控',
+    descGrafana: '指标与仪表盘',
+    descJaeger: '分布式链路追踪',
+    descRagAdmin: '数据源、管线、模型管理',
+    descQdrant: '向量数据库浏览器',
+    descSSO: '身份与账户管理',
+    statsSources: '数据源',
+    statsPlatforms: '内容平台',
+    statsCopilot: 'Copilot 就绪',
+    footer: '企业 RAG 平台 © 2026 — 仅限授权人员使用',
+    ssoDown: 'SSO 不可用',
+    ssoDownSub: '身份服务无法连接，请稍后重试。'
+  },
+  en: {
+    title: 'AcmeCorp — Enterprise RAG Platform',
+    loading: 'Loading…',
+    signOut: 'Sign Out',
+    greeting: 'Welcome back, ',
+    heroFallback: 'Enterprise RAG Platform',
+    subFallback: 'AI-powered knowledge retrieval across all your enterprise data sources',
+    copilotTitle: 'Copilot — AI Knowledge Assistant',
+    copilotDesc: 'Ask questions in natural language. Get answers grounded in your enterprise documents with citations — across Wiki, files, and repositories.',
+    copilotTag: 'RAG Powered',
+    secDS: 'Connected Data Sources',
+    secInfra: 'Infrastructure',
+    secAdmin: 'Administration',
+    descOutline: 'Team knowledge base — policies, runbooks, engineering docs, legal references',
+    descGitea: 'Code repositories, issue tracking, pull requests & project wikis',
+    descNextcloud: 'Enterprise file sync & sharing — documents, spreadsheets, PDFs',
+    descMinio: 'Object storage',
+    descAdminer: 'PostgreSQL browser',
+    descRedpanda: 'Kafka message monitor',
+    descGrafana: 'Metrics & dashboards',
+    descJaeger: 'Distributed tracing',
+    descRagAdmin: 'Sources, pipelines, models',
+    descQdrant: 'Vector DB browser',
+    descSSO: 'Identity & account management',
+    statsSources: 'Data Sources',
+    statsPlatforms: 'Content Platforms',
+    statsCopilot: 'Copilot Ready',
+    footer: 'Enterprise RAG Platform © 2026 — For authorized personnel only',
+    ssoDown: 'SSO unavailable',
+    ssoDownSub: 'Identity service unreachable. Please try again.'
+  }
+};
 
-  var keycloak = new Keycloak({
-    url: KC_URL,
-    realm: 'acmecorp',
-    clientId: 'portal'
+var lang = localStorage.getItem('lang') || 'zh';
+function t(key) { return (I18N[lang] && I18N[lang][key]) || (I18N.en[key]) || key; }
+function setLang(l) {
+  lang = l;
+  localStorage.setItem('lang', l);
+  document.documentElement.lang = l === 'zh' ? 'zh-CN' : 'en';
+  document.title = t('title');
+  document.getElementById('lang-zh').classList.toggle('active', l === 'zh');
+  document.getElementById('lang-en').classList.toggle('active', l === 'en');
+  applyTranslations();
+}
+
+function applyTranslations() {
+  // text by id
+  var ids = {
+    'sec-ds': 'secDS', 'sec-infra': 'secInfra', 'sec-admin': 'secAdmin',
+    'desc-outline': 'descOutline', 'desc-gitea': 'descGitea', 'desc-nextcloud': 'descNextcloud',
+    'desc-minio': 'descMinio', 'desc-adminer': 'descAdminer', 'desc-redpanda': 'descRedpanda',
+    'desc-grafana': 'descGrafana', 'desc-jaeger': 'descJaeger', 'desc-ragadmin': 'descRagAdmin',
+    'desc-qdrant': 'descQdrant', 'desc-sso': 'descSSO'
+  };
+  Object.keys(ids).forEach(function(id) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = t(ids[id]);
   });
+  // copilot card
+  var ch2 = document.querySelector('.copilot-hero h2');
+  if (ch2) ch2.textContent = t('copilotTitle');
+  var cp = document.querySelector('.copilot-hero p');
+  if (cp) cp.textContent = t('copilotDesc');
+  var ct = document.querySelector('.copilot-hero .c-tag');
+  if (ct) ct.textContent = t('copilotTag');
+  // footer
+  var footer = document.getElementById('footer');
+  if (footer) footer.innerHTML = 'Acme<span style="color:#6c5ce7">Corp</span> ' + t('footer').replace('© 2026', '© 2026').replace('AcmeCorp 企业 RAG 平台', '').replace('AcmeCorp Enterprise RAG Platform', '').trim();
+  // hero fallback (only if user not logged in)
+  var sub = document.getElementById('sub');
+  if (sub && sub.dataset.i18nDone !== '1') {
+    // let showLoggedIn handle this
+  }
+  document.getElementById('lang-zh').textContent = '中';
+  document.getElementById('lang-en').textContent = 'EN';
+}
+
+// Apply lang on load
+document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+document.title = t('title');
+document.getElementById('lang-zh').classList.toggle('active', lang === 'zh');
+document.getElementById('lang-en').classList.toggle('active', lang === 'en');
+applyTranslations();
+
+// ── Auth ──
+(function() {
+  var KC_URL = window.location.origin;
+  var keycloak = new Keycloak({
+    url: KC_URL, realm: 'acmecorp', clientId: 'portal'
+  });
+
+  async function fetchStats() {
+    try {
+      var token = keycloak.token;
+      var r = await fetch('/api/v1/sources?tenant_id=00000000-0000-0000-0000-000000000001', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (!r.ok) return;
+      var data = await r.json();
+      var sources = data.items || [];
+      var count = sources.length;
+      document.getElementById('stats-row').innerHTML =
+        '<div class="stat-item"><div class="stat-icon">📊</div><div class="stat-num">' + count + '</div><div class="stat-label">' + t('statsSources') + '</div></div>' +
+        '<div class="stat-item"><div class="stat-icon">🔗</div><div class="stat-num">2</div><div class="stat-label">' + t('statsPlatforms') + '</div></div>' +
+        '<div class="stat-item"><div class="stat-icon">🤖</div><div class="stat-num">AI</div><div class="stat-label">' + t('statsCopilot') + '</div></div>';
+    } catch(e) {
+      document.getElementById('stats-row').innerHTML =
+        '<div class="stat-item"><div class="stat-icon">🔗</div><div class="stat-num">2</div><div class="stat-label">' + t('statsPlatforms') + '</div></div>' +
+        '<div class="stat-item"><div class="stat-icon">🤖</div><div class="stat-num">AI</div><div class="stat-label">' + t('statsCopilot') + '</div></div>';
+    }
+  }
 
   function showLoggedIn() {
     var token = keycloak.tokenParsed;
@@ -132,14 +332,20 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
     }
 
     document.getElementById('user-info').innerHTML =
-      '<div style="text-align:right"><div style="font-weight:600">' + name + '</div>' +
-      (dept ? '<div class="dept">' + dept + '</div>' : '') + '</div>' +
+      '<div style="text-align:right;line-height:1.3"><div style="font-weight:600;color:#ddd">' + name + '</div>' +
+      (dept ? '<div style="font-size:11px;color:#666">' + dept + '</div>' : '') + '</div>' +
       '<div class="avatar">' + name.charAt(0).toUpperCase() + '</div>' +
-      '<button class="logout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + \'/\'})">Sign Out</button>';
+      '<button class="logout-btn" onclick="keycloak.logout({redirectUri: window.location.origin + \'/\'})">' + t('signOut') + '</button>';
 
-    document.getElementById('welcome-msg').textContent = 'Welcome back, ' + (token.given_name || name.split(' ')[0]);
-    document.getElementById('welcome-sub').textContent = email + (dept ? '  ·  ' + dept : '');
+    var firstName = token.given_name || name.split(' ')[0];
+    document.getElementById('greeting').innerHTML = t('greeting') + '<span class="gradient">' + firstName + '</span>';
+    var sub = document.getElementById('sub');
+    sub.textContent = email + (dept ? '  ·  ' + dept : '') + '  —  ' + (lang === 'zh' ? 'AI 驱动的知识检索，尽在指尖' : 'AI-powered knowledge retrieval at your fingertips');
+    sub.dataset.i18nDone = '1';
     document.getElementById('app-container').style.display = 'block';
+    // re-apply translations (logout button text etc)
+    applyTranslations();
+    fetchStats();
   }
 
   keycloak.init({
@@ -148,9 +354,8 @@ footer{text-align:center;padding:24px;color:#aaa;font-size:12px}
   }).then(function(authenticated) {
     if (authenticated) showLoggedIn();
   }).catch(function() {
-    document.getElementById('user-info').innerHTML =
-      '<span style="color:#ff6b6b">SSO unavailable</span>';
-    document.getElementById('welcome-sub').textContent = 'Identity service unreachable. Please try again.';
+    document.getElementById('user-info').innerHTML = '<span style="color:#ff6b6b">' + t('ssoDown') + '</span>';
+    document.getElementById('sub').textContent = t('ssoDownSub');
     document.getElementById('app-container').style.display = 'block';
   });
 })();

@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title>Qdrant Explorer — AcmeCorp</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;background:#f0f2f5;color:#1a1a2e;min-height:100vh}
+.topbar{background:#1a1a2e;color:#fff;padding:0 32px;height:56px;display:flex;align-items:center;justify-content:space-between}
+.topbar .logo{font-size:20px;font-weight:700;letter-spacing:-0.5px}
+.topbar .logo span{color:#6c5ce7}
+.topbar a.home{color:#aaa;text-decoration:none;font-size:13px}
+.topbar a.home:hover{color:#fff}
+.topbar .user-info{display:flex;align-items:center;gap:12px;font-size:13px}
+.topbar .logout-btn{background:none;border:1px solid rgba(255,255,255,.3);color:#fff;padding:5px 14px;border-radius:4px;cursor:pointer;font-size:12px;font-family:inherit}
+.topbar .logout-btn:hover{background:rgba(255,255,255,.1)}
+.container{max-width:1100px;margin:24px auto 40px;padding:0 32px}
+.section-title{font-size:14px;font-weight:600;text-transform:uppercase;letter-spacing:1px;color:#666;margin:28px 0 12px;padding-left:4px}
+.card{background:#fff;border-radius:10px;padding:20px 24px;box-shadow:0 1px 3px rgba(0,0,0,.08)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:#888;padding:8px 10px;border-bottom:2px solid #eee}
+td{padding:9px 10px;border-bottom:1px solid #f0f0f0;vertical-align:middle}
+tr:last-child td{border-bottom:none}
+.btn{background:#6c5ce7;color:#fff;border:none;padding:6px 14px;border-radius:5px;cursor:pointer;font-size:12px;font-weight:500;font-family:inherit}
+.btn:hover{background:#5a4bd1}
+.btn:disabled{opacity:.4;cursor:default}
+.btn.secondary{background:#fff;color:#6c5ce7;border:1px solid #6c5ce7}
+.btn.secondary:hover{background:#f4f2ff}
+.btn.danger{background:#fff;color:#c62828;border:1px solid #e0b0b0}
+.btn.danger:hover{background:#fff5f5}
+.btn.sm{padding:4px 10px;font-size:11px}
+.badge{display:inline-block;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:600}
+.badge.green{background:#e6f4ea;color:#2e7d32}
+.badge.red{background:#fdecea;color:#c62828}
+.badge.yellow{background:#fff3cd;color:#856404}
+.muted{color:#888;font-size:12px}
+.empty{padding:24px;text-align:center;color:#999;font-size:13px}
+.mono{font-family:"JetBrains Mono","Fira Code",monospace;font-size:12px}
+.toolbar{display:flex;align-items:center;gap:10px;margin-bottom:14px;flex-wrap:wrap}
+.toolbar select,.toolbar input{padding:6px 10px;border:1px solid #ddd;border-radius:5px;font-size:13px;font-family:inherit}
+.toolbar input{width:200px}
+.preview{max-height:300px;overflow:auto;background:#fafafa;padding:8px;border-radius:4px;font-size:12px;white-space:pre-wrap;font-family:"JetBrains Mono","Fira Code",monospace}
+.error-bar{background:#fdecea;color:#c62828;border:1px solid #f5c6c6;border-radius:8px;padding:10px 16px;font-size:13px;margin-bottom:16px;display:none;align-items:flex-start;justify-content:space-between;gap:12px}
+.error-bar.show{display:flex}
+.error-bar .close{background:none;border:none;color:#c62828;cursor:pointer;font-size:15px;line-height:1}
+.auth-overlay{position:fixed;inset:0;background:rgba(26,26,46,.96);color:#fff;display:none;align-items:center;justify-content:center;z-index:100}
+.auth-overlay.show{display:flex}
+.auth-overlay .box{max-width:480px;background:#23233a;border-radius:12px;padding:32px 36px;text-align:center}
+.auth-overlay h2{font-size:20px;margin-bottom:10px}
+.auth-overlay p{font-size:13px;color:#bbb;line-height:1.6;margin-bottom:8px}
+.auth-overlay .roles{font-family:"JetBrains Mono","Fira Code",monospace;font-size:12px;color:#a29bfe}
+.auth-overlay .btn{margin-top:14px}
+.progress{height:8px;background:#eceff1;border-radius:4px;overflow:hidden;margin:8px 0}
+.progress .bar{height:100%;background:#6c5ce7;border-radius:4px;transition:width .4s}
+.card+.card{margin-top:14px}
+</style></head>
+<body>
+
+<div class="topbar">
+  <div style="display:flex;align-items:center;gap:20px">
+    <div class="logo">Acme<span>Corp</span> — Qdrant Explorer</div>
+    <a class="home" href="/admin.html">← Admin</a>
+  </div>
+  <div class="user-info">
+    <span id="user-name">…</span>
+    <button class="logout-btn" onclick="doLogout()">Sign Out</button>
+  </div>
+</div>
+
+<div class="auth-overlay" id="denied-overlay">
+  <div class="box">
+    <h2>Access denied</h2>
+    <p id="denied-user"></p>
+    <p>Your roles: <span class="roles" id="denied-roles"></span></p>
+    <p>This page requires the <b>rag-admin</b> or <b>rag-platform-admin</b> role.<br>Contact a platform administrator to request access.</p>
+    <button class="btn" onclick="doLogout()">Sign in as another user</button>
+  </div>
+</div>
+
+<div class="container">
+
+<div class="error-bar" id="error-bar"><span id="error-text"></span><button class="close" onclick="hideError()">×</button></div>
+
+<div class="card">
+  <div class="toolbar">
+    <span class="muted">Qdrant:</span>
+    <input id="qdrant-url" value="http://localhost:6003">
+    <button class="btn sm" onclick="loadCollections()">Connect</button>
+    <button class="btn secondary sm" onclick="loadCollections()">Refresh</button>
+    <span class="muted" id="conn-status"></span>
+  </div>
+  <table>
+    <thead><tr><th>Collection</th><th>Points</th><th>Vectors</th><th>Status</th><th>Actions</th></tr></thead>
+    <tbody id="collections-body"><tr><td colspan="5" class="empty">Click Connect to load collections</td></tr></tbody>
+  </table>
+</div>
+
+<div class="card" id="points-card" style="display:none">
+  <div class="toolbar">
+    <span><strong>Collection:</strong> <span class="mono" id="pts-col-name"></span></span>
+    <span class="muted" id="pts-count"></span>
+    <button class="btn secondary sm" onclick="loadPoints()">Refresh</button>
+    <button class="btn danger sm" onclick="deleteCollection()">Delete Collection</button>
+  </div>
+  <div class="toolbar">
+    <input id="pts-limit" value="20" style="width:60px" onchange="loadPoints()">
+    <span class="muted">points (scroll, latest first)</span>
+  </div>
+  <div id="points-list"></div>
+</div>
+
+</div>
+
+<script src="/js/keycloak.js"></script>
+<script>
+// ── Auth ──
+var keycloak = new Keycloak({
+  url: window.location.origin,
+  realm: 'acmecorp',
+  clientId: 'portal'
+});
+
+function realmRoles() {
+  var t = keycloak.tokenParsed || {};
+  var ra = t.realm_access || {};
+  return ra.roles || [];
+}
+function hasAdminRole() {
+  var roles = realmRoles();
+  return roles.indexOf('rag-admin') >= 0 || roles.indexOf('rag-platform-admin') >= 0;
+}
+function showDenied() {
+  var t = keycloak.tokenParsed || {};
+  document.getElementById('denied-user').textContent =
+    'Signed in as ' + (t.name || t.preferred_username || 'unknown') + (t.email ? ' (' + t.email + ')' : '');
+  document.getElementById('denied-roles').textContent = realmRoles().join(', ') || '(none)';
+  document.getElementById('denied-overlay').classList.add('show');
+}
+function doLogout() {
+  keycloak.logout({ redirectUri: window.location.origin + '/qdrant-explorer.html' });
+}
+function showAuthenticated() {
+  var t = keycloak.tokenParsed || {};
+  var name = t.name || t.preferred_username || 'unknown';
+  document.getElementById('user-name').textContent = name + (t.email ? ' · ' + t.email : '');
+}
+
+keycloak.onTokenExpired = function() {
+  keycloak.updateToken(30).catch(function() {
+    keycloak.login();
+  });
+};
+
+// ── Qdrant Explorer ──
+var baseURL = document.getElementById('qdrant-url').value.replace(/\/+$/, '');
+var currentCollection = '';
+
+function qapi(path, method, body) {
+  method = method || 'GET';
+  var opts = { method: method, headers: {} };
+  if (body) {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  }
+  return fetch(baseURL + path, opts).then(function(r) {
+    if (!r.ok) throw new Error(r.status + ' ' + r.statusText);
+    return r.json();
+  });
+}
+
+async function loadCollections() {
+  baseURL = document.getElementById('qdrant-url').value.replace(/\/+$/, '');
+  var status = document.getElementById('conn-status');
+  status.textContent = 'connecting…';
+  try {
+    var data = await qapi('/collections');
+    var cols = (data.result && data.result.collections) || [];
+    var html = '';
+    if (!cols.length) {
+      html = '<tr><td colspan="5" class="empty">No collections</td></tr>';
+    } else {
+      cols.forEach(function(c) {
+        html += '<tr>' +
+          '<td class="mono">' + esc(c.name) + '</td>' +
+          '<td>' + (c.points_count != null ? formatNum(c.points_count) : '?') + '</td>' +
+          '<td>' + (c.vectors_count != null ? c.vectors_count : '?') + '</td>' +
+          '<td><span class="badge ' + (c.status === 'green' ? 'green' : c.status === 'red' ? 'red' : 'yellow') + '">' + (c.status || 'ok') + '</span></td>' +
+          '<td><button class="btn secondary sm" onclick="showCollection(\'' + esc(c.name) + '\')">Browse</button> ' +
+          '<button class="btn danger sm" onclick="dropCollection(\'' + esc(c.name) + '\')">Delete</button></td>' +
+          '</tr>';
+      });
+    }
+    document.getElementById('collections-body').innerHTML = html;
+    status.textContent = '✓ connected';
+    status.style.color = '#2e7d32';
+  } catch(e) {
+    status.textContent = '✗ ' + e.message;
+    status.style.color = '#c62828';
+  }
+}
+
+async function showCollection(name) {
+  currentCollection = name;
+  document.getElementById('pts-col-name').textContent = name;
+  document.getElementById('points-card').style.display = 'block';
+  try {
+    var data = await qapi('/collections/' + encodeURIComponent(name));
+    var info = data.result || {};
+    document.getElementById('pts-count').textContent =
+      '(points: ' + (info.points_count != null ? formatNum(info.points_count) : '?') +
+      ', vectors: ' + (info.config && info.config.params && info.config.params.vectors ? info.config.params.vectors.size : '?') + 'd' +
+      ', status: ' + (info.status || 'ok') + ')';
+  } catch(e) {
+    document.getElementById('pts-count').textContent = '(error loading info)';
+  }
+  loadPoints();
+}
+
+async function loadPoints() {
+  if (!currentCollection) return;
+  var limit = parseInt(document.getElementById('pts-limit').value) || 20;
+  try {
+    var data = await qapi('/collections/' + encodeURIComponent(currentCollection) + '/points/scroll', 'POST', {
+      limit: limit, with_payload: true, with_vector: false
+    });
+    var pts = (data.result && data.result.points) || [];
+    if (!pts.length) {
+      document.getElementById('points-list').innerHTML = '<div class="empty">No points in this collection</div>';
+      return;
+    }
+    var html = '<table><thead><tr><th style="width:80px">ID</th><th>Payload Keys</th><th>Preview</th></tr></thead><tbody>';
+    pts.forEach(function(p) {
+      var keys = p.payload ? Object.keys(p.payload).join(', ') : '';
+      var preview = p.payload ? JSON.stringify(p.payload).substring(0, 300) : '';
+      html += '<tr>' +
+        '<td class="mono">' + esc(String(p.id)) + '</td>' +
+        '<td style="max-width:300px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(keys) + '</td>' +
+        '<td class="preview">' + esc(preview) + '</td>' +
+        '</tr>';
+    });
+    html += '</tbody></table>';
+    document.getElementById('points-list').innerHTML = html;
+  } catch(e) {
+    document.getElementById('points-list').innerHTML = '<div class="empty">Error: ' + esc(e.message) + '</div>';
+  }
+}
+
+async function dropCollection(name) {
+  if (!confirm('Delete collection "' + name + '"? This cannot be undone.')) return;
+  await qapi('/collections/' + encodeURIComponent(name), 'DELETE');
+  if (currentCollection === name) {
+    currentCollection = '';
+    document.getElementById('points-card').style.display = 'none';
+  }
+  loadCollections();
+}
+
+function deleteCollection() { dropCollection(currentCollection); }
+
+function formatNum(n) { return n != null ? n.toLocaleString() : '?'; }
+function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'); }
+
+function showError(msg) {
+  var bar = document.getElementById('error-bar');
+  document.getElementById('error-text').textContent = msg || '';
+  bar.classList.toggle('show', !!msg);
+}
+function hideError() { showError(''); }
+
+// ── Init ──
+keycloak.init({
+  onLoad: 'login-required',
+  checkLoginIframe: false,
+  silentCheckSsoRedirectUri: window.location.origin + '/silent-check-sso.html'
+}).then(function(authenticated) {
+  if (!authenticated) {
+    keycloak.login();
+    return;
+  }
+  if (!hasAdminRole()) {
+    showDenied();
+    return;
+  }
+  showAuthenticated();
+  loadCollections();
+}).catch(function(e) {
+  showError('SSO unavailable or initialization failed: ' + (e && e.error ? e.error : e));
+});
+</script>
+</body>
+</html>

@@ -93,6 +93,12 @@ func main() {
 		v1.DELETE("/documents/:docId", h.DeleteDocument)
 	}
 
+	// Webhooks (no auth — called by data sources with query-param secrets).
+	webhooks := router.Group("/api/v1/webhooks")
+	{
+		webhooks.POST("/outline", h.HandleOutlineWebhook)
+	}
+
 	srv := &http.Server{
 		Addr:    ":" + port,
 		Handler: router,

@@ -1,121 +1,108 @@
-# Production profile — swap 8GB POC → production
-# Usage: docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+# ── Cloud Demo overlay ───────────────────────────────────────────────────────
+# Simple cloud deployment: same services as local, but with subdomain routing
+# and Let's Encrypt SSL via Traefik.
 #
-# Key changes from POC:
-#   - Ollama → vLLM or external API (LiteLLM routes to OpenAI/Anthropic)
-#   - PostgreSQL → external managed (RDS/Cloud SQL), connection via env
-#   - Qdrant → cluster mode or Qdrant Cloud
-#   - Redpanda → 3-node cluster or Confluent Cloud
-#   - Keycloak → external IdP (Okta/Azure AD)
-#   - MinIO → S3 (AWS/GCP)
-#   - TLS enabled on Traefik
-#   - Resource limits removed (orchestrator handles it)
-#   - Replicas for all stateless services
-
-x-production: &production
-  restart: always
+# Usage:
+#   export DOMAIN=demo.com
+#   export LETSENCRYPT_EMAIL=admin@demo.com
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Before starting:
+#   1. Point *.demo.com DNS to cloud host IP
+#   2. Copy ./data/ from local to cloud host
+#   3. Set secrets in infrastructure/.env
 
 services:
-  # Override: use external LLM instead of local Ollama
-  ollama:
-    profiles: ["poc-only"]  # Disabled in production
-
-  litellm:
-    environment:
-      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
-
-  # Override: external PostgreSQL
-  postgres:
-    profiles: ["poc-only"]  # Disabled — use external
-
-  # Override: Qdrant cluster
-  qdrant:
-    profiles: ["poc-only"]  # Disabled — use Qdrant Cloud
-
-  # Override: external MinIO → S3
-  minio:
-    profiles: ["poc-only"]  # Disabled — use AWS S3
-
-  # Override: Keycloak → external IdP
-  keycloak:
-    profiles: ["poc-only"]  # Disabled — use Okta/Azure AD
-
-  # Production-grade configs for custom services
-  query-api:
-    <<: *production
-    deploy:
-      replicas: 3
-    environment:
-      LOG_FORMAT: "json"
-      LOG_LEVEL: "INFO"
-      RATE_LIMIT_ENABLED: "true"
-      RATE_LIMIT_USER_RPS: "10"
-      RATE_LIMIT_TENANT_RPS: "100"
-      RATE_LIMIT_GLOBAL_RPS: "500"
-      CIRCUIT_BREAKER_ENABLED: "true"
-      CB_FAILURE_THRESHOLD: "5"
-      CB_TIMEOUT_SEC: "30"
-      DEGRADE_ENABLED: "true"
-      SEMANTIC_CACHE_ENABLED: "true"
-      GUARD_ENABLED: "true"
-      ACL_ENABLED: "true"
-      SMART_ROUTING_ENABLED: "true"
-      RERANKER_ENABLED: "true"
-      RERANKER_SERVICE_URL: http://reranker-service:8500
-
-  ingestion-api:
-    <<: *production
-    deploy:
-      replicas: 2
-
-  management-api:
-    <<: *production
-    deploy:
-      replicas: 2
-
-  embedding-service:
-    <<: *production
-    deploy:
-      replicas: 2
-
-  reranker-service:
-    <<: *production
-    deploy:
-      replicas: 2
-    environment:
-      RERANKER_MODEL: ${RERANKER_MODEL:-cross-encoder/ms-marco-MiniLM-L-6-v2}
-      RERANKER_CACHE_DIR: /app/models
-      PORT: "8500"
-
-  normalizer-worker:
-    <<: *production
-    deploy:
-      replicas: 3
-
-  chunker-worker:
-    <<: *production
-    deploy:
-      replicas: 3
-
-  embedding-worker:
-    <<: *production
-    deploy:
-      replicas: 3
-
-  indexer-worker:
-    <<: *production
-    deploy:
-      replicas: 2
-
   traefik:
-    <<: *production
+    ports:
+      - "80:80"
+      - "443:443"
     command:
       - --api.insecure=false
-      - --providers.docker=true
+      - --providers.file.filename=/etc/traefik/dynamic.prod.yml
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
       - --entrypoints.websecure.address=:443
-      - --certificatesresolvers.letsencrypt.acme.tlschallenge=true
-      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL}
-      - --certificatesresolvers.letsencrypt.acme.storage=/certs/acme.json
-    ports:
-      - "443:443"
+      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:?LETSENCRYPT_EMAIL required}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+    volumes:
+      - ./letsencrypt:/letsencrypt
+
+  # ── Frontend on subdomains ──
+
+  chat-ui:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.chat-ui.rule: Host(`copilot.${DOMAIN}`)
+      traefik.http.routers.chat-ui.entrypoints: websecure
+      traefik.http.routers.chat-ui.tls.certresolver: letsencrypt
+
+  portal:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.portal.rule: Host(`portal.${DOMAIN}`) || Host(`${DOMAIN}`)
+      traefik.http.routers.portal.entrypoints: websecure
+      traefik.http.routers.portal.tls.certresolver: letsencrypt
+
+  outline:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.outline.rule: Host(`outline.${DOMAIN}`)
+      traefik.http.routers.outline.entrypoints: websecure
+      traefik.http.routers.outline.tls.certresolver: letsencrypt
+    environment:
+      URL: https://outline.${DOMAIN}
+
+  nextcloud:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.nextcloud.rule: Host(`nextcloud.${DOMAIN}`)
+      traefik.http.routers.nextcloud.entrypoints: websecure
+      traefik.http.routers.nextcloud.tls.certresolver: letsencrypt
+
+  gitea:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.gitea.rule: Host(`gitea.${DOMAIN}`)
+      traefik.http.routers.gitea.entrypoints: websecure
+      traefik.http.routers.gitea.tls.certresolver: letsencrypt
+    environment:
+      GITEA__server__DOMAIN: gitea.${DOMAIN}
+      GITEA__server__ROOT_URL: https://gitea.${DOMAIN}
+
+  adminer:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.adminer.rule: Host(`adminer.${DOMAIN}`)
+      traefik.http.routers.adminer.entrypoints: websecure
+      traefik.http.routers.adminer.tls.certresolver: letsencrypt
+
+  # ── Keycloak on portal domain (same-origin with portal SSO) ──
+  keycloak:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.keycloak.rule: Host(`portal.${DOMAIN}`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))
+      traefik.http.routers.keycloak.entrypoints: websecure
+      traefik.http.routers.keycloak.tls.certresolver: letsencrypt
+    environment:
+      KC_HOSTNAME: portal.${DOMAIN}
+      KC_HOSTNAME_ADMIN: portal.${DOMAIN}
+
+  # ── Grafana (optional, on subdomain) ──
+  grafana:
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.grafana.rule: Host(`grafana.${DOMAIN}`)
+      traefik.http.routers.grafana.entrypoints: websecure
+      traefik.http.routers.grafana.tls.certresolver: letsencrypt
+
+  # ── Non-essential for demo ──
+  redpanda-console:
+    profiles: ["debug"]
+  jaeger:
+    profiles: ["debug"]
+  prometheus:
+    profiles: ["debug"]
+  mailpit:
+    profiles: ["debug"]

@@ -571,6 +571,30 @@ func (s *Store) GetDocument(ctx context.Context, id uuid.UUID) (*models.Document
 	return &d, nil
 }
 
+// FindDocumentByRef looks up a document by its source_ref within a tenant.
+// Primarily used by webhook handlers to locate documents for deletion.
+func (s *Store) FindDocumentByRef(ctx context.Context, tenantID uuid.UUID, ref string) (*models.Document, error) {
+	row := s.pool.QueryRow(ctx, `
+		SELECT d.id, d.tenant_id, d.source_type, COALESCE(d.source_ref, ''), COALESCE(d.content_type, ''),
+		       COALESCE(d.title, ''), COALESCE(d.language, ''), COALESCE(d.file_size_bytes, 0),
+		       COALESCE(d.classification, ''), d.metadata, d.acl, d.pipeline_status,
+		       COALESCE(d.error_message, ''), d.created_at, d.updated_at,
+		       (SELECT COUNT(*) FROM chunks c WHERE c.doc_id = d.id) AS chunks_count
+		FROM documents d WHERE d.tenant_id = $1 AND d.source_ref = $2
+		ORDER BY d.created_at DESC LIMIT 1`, tenantID, ref)
+	var d models.Document
+	err := row.Scan(&d.ID, &d.TenantID, &d.SourceType, &d.SourceRef, &d.ContentType,
+		&d.Title, &d.Language, &d.FileSizeBytes, &d.Classification, &d.Metadata, &d.ACL,
+		&d.PipelineStatus, &d.ErrorMessage, &d.CreatedAt, &d.UpdatedAt, &d.ChunksCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("finding document by ref: %w", err)
+	}
+	return &d, nil
+}
+
 // ListFailedDocumentsBySource returns the source_ref values of documents in the
 // failed state for a given tenant and source type. limit <= 0 means no limit.
 func (s *Store) ListFailedDocumentsBySource(ctx context.Context, tenantID uuid.UUID, sourceType string, limit int) ([]string, error) {

@@ -161,7 +161,12 @@ func (r *Runner) run(ctx context.Context, job *models.IngestionJob, sourceType s
 			return
 		}
 		totalDocs = len(refs)
-		docCh, errCh = r.fetchFailedRefs(ctx, conn, refs)
+		docCh, errCh = r.fetchByRefs(ctx, conn, refs)
+	} else if refs := filterRefs(filter); len(refs) > 0 {
+		// Live incremental update: crawl only the explicitly requested refs.
+		// No discovery phase — each ref is fetched directly via FetchByRef.
+		totalDocs = len(refs)
+		docCh, errCh = r.fetchByRefs(ctx, conn, refs)
 	} else {
 		refs, derr := conn.ListDiscover(ctx, filter)
 		if derr != nil {
@@ -315,10 +320,10 @@ func sourceTypeOf(job *models.IngestionJob) string {
 	return job.SourceType
 }
 
-// fetchFailedRefs re-fetches documents by their source_ref for the "failed"
-// crawl mode. It streams results on the same channel shape as FetchAll so the
-// rest of the runner can stay agnostic.
-func (r *Runner) fetchFailedRefs(ctx context.Context, conn connectors.Connector, refs []string) (<-chan *models.RawDocument, <-chan error) {
+// fetchByRefs fetches specific documents by their source_ref. Used by both
+// "failed" mode (re-crawl failed docs from DB) and live incremental updates
+// (re-crawl files specified via filter["refs"]).
+func (r *Runner) fetchByRefs(ctx context.Context, conn connectors.Connector, refs []string) (<-chan *models.RawDocument, <-chan error) {
 	docCh := make(chan *models.RawDocument, 4)
 	errCh := make(chan error, 128)
 
@@ -366,6 +371,24 @@ func filterLimit(filter map[string]any) int {
 		return n
 	}
 	return 0
+}
+
+func filterRefs(filter map[string]any) []string {
+	raw, ok := filter["refs"]
+	if !ok || raw == nil {
+		return nil
+	}
+	arr, ok := raw.([]any)
+	if !ok {
+		return nil
+	}
+	var refs []string
+	for _, v := range arr {
+		if s, ok := v.(string); ok && s != "" {
+			refs = append(refs, s)
+		}
+	}
+	return refs
 }
 
 // ResolvePipelineSnapshot resolves the effective ingestion pipeline config for a

@@ -6,158 +6,361 @@
 |----------|---------|---------|
 | Docker | 24+ | Container runtime |
 | Docker Compose | v2.20+ | Multi-container orchestration |
-| RAM | 4 GB+ | All services (no local LLM) |
-| Disk | 10 GB free | Images + data |
-| DeepSeek API key | — | LLM provider |
+| RAM | 8 GB+ | All services |
+| Disk | 50 GB+ | Images + data + model cache |
+| DeepSeek API key | — | LLM provider (litellm → deepseek) |
+| Domain | demo.com | DNS pointing to cloud host IP |
 
-## Quick Start
+## Quick Start (localhost)
 
 ```bash
-# 1. Navigate to project
 cd ragpipeline
 
-# 2. Set your DeepSeek API key
+# 1. Set API key
 cp infrastructure/.env.example infrastructure/.env
-# Edit infrastructure/.env → DEEPSEEK_API_KEY=sk-your-key-here
+# Edit infrastructure/.env → DEEPSEEK_API_KEY=sk-...
 
-# 3. Start all services (single command, no overlay files)
+# 2. Start
 docker compose -f infrastructure/docker-compose.yml up -d
 
-# 4. Wait for healthy (~2-3 min first time)
-docker compose -f infrastructure/docker-compose.yml ps
-
-# 5. Seed enterprise directory (10,000 users)
-docker compose -f infrastructure/docker-compose.yml --profile setup run --rm user-generator
-
-# 6. Health check
-curl http://localhost:8200/health
+# 3. Portal
+open http://localhost:6013
 ```
 
-## Service List (20 containers)
+## Cloud Deployment (demo.com)
 
-| Service | Image | Port | Purpose |
-|---------|-------|------|---------|
-| postgres | pgvector/pgvector:pg16 | 5432 | Metadata, users, registry, audit |
-| redpanda | docker.redpanda.com/redpandadata/redpanda | 19092 | Message queue (Kafka API) |
-| redpanda-console | docker.redpanda.com/redpandadata/console | 8085 | Kafka UI |
-| minio | minio/minio:latest | 9000/9001 | Static docs + raw backup |
-| qdrant | qdrant/qdrant | 6333/6334 | Vector database |
-| keycloak | quay.io/keycloak/keycloak | 8081 | SSO / IAM |
-| redis | redis:7-alpine | 6379 | Caching |
-| litellm | ghcr.io/berriai/litellm | 4000 | LLM gateway (→ DeepSeek API) |
-| outline | outlinewiki/outline | 3003 | Wiki platform (Confluence stand-in) |
-| gitea | gitea/gitea | 3004 | Git platform (GitHub stand-in) |
-| presidio-analyzer | mcr.microsoft.com/presidio-analyzer | 8500 | PII detection |
-| presidio-anonymizer | mcr.microsoft.com/presidio-anonymizer | 8501 | PII redaction |
-| prometheus | prom/prometheus | 9090 | Metrics |
-| jaeger | jaegertracing/all-in-one | 16686/4317 | Tracing |
-| grafana | grafana/grafana | 3000 | Dashboards |
-| traefik | traefik | 80/8080 | API gateway |
-| ingestion-api | custom (Go) | 8100 | Ingestion REST API |
-| query-api | custom (Python) | 8200 | RAG query orchestration |
-| management-api | custom (Go) | 8300 | Registry CRUD |
-| embedding-service | custom (Python) | 8400 | Text → vectors |
-| normalizer/chunker/embedding/indexer workers | custom (Python) ×4 | — | Async pipeline workers |
+### DNS Setup
 
-Plus 1 setup-only container: `user-generator` (profile: setup).
+Point all subdomains to cloud host IP (A records or wildcard `*.demo.com`):
 
-## LLM Configuration
+```
+demo.com            → <cloud-host-ip>
+copilot.demo.com    → <cloud-host-ip>
+portal.demo.com     → <cloud-host-ip>
+outline.demo.com    → <cloud-host-ip>
+nextcloud.demo.com  → <cloud-host-ip>
+gitea.demo.com      → <cloud-host-ip>
+adminer.demo.com    → <cloud-host-ip>
+```
 
-No local GPU needed. LiteLLM routes to DeepSeek API:
+### Architecture
+
+```
+Internet
+  │
+  ▼
+Traefik (:80/:443) ── Let's Encrypt auto-SSL
+  │
+  ├── copilot.demo.com     → chat-ui:80          (Copilot RAG chat)
+  ├── portal.demo.com      → portal:80           (Landing + Admin + Qdrant Explorer)
+  ├── outline.demo.com     → outline:3003        (Wiki)
+  ├── nextcloud.demo.com   → nextcloud:80        (File sync)
+  ├── gitea.demo.com       → gitea:3000          (Code hosting)
+  ├── adminer.demo.com     → adminer:8080        (DB browser)
+  │
+  └── portal.demo.com/api/v1/*  → backend APIs
+        ├── /api/v1/ingest|sources|documents  → ingestion-api:8100
+        ├── /api/v1/query|chat                → query-api:8200
+        ├── /api/v1/models|pipelines|...      → management-api:8300
+        └── /api/v1/webhooks                  → ingestion-api:8100
+```
+
+All APIs route through `portal.demo.com` → same origin as portal pages, no CORS issues.
+
+### Step 1: Prepare Environment
+
+```bash
+# Clone on cloud host
+cd /opt/ragpipeline
+
+# Set production domain
+cp infrastructure/.env.example infrastructure/.env
+```
+
+Edit `infrastructure/.env`:
+
+```bash
+# Required
+DEEPSEEK_API_KEY=sk-your-key-here
+DOMAIN=demo.com
+
+# Let's Encrypt email (for SSL cert notifications)
+LETSENCRYPT_EMAIL=admin@demo.com
+
+# Secure secrets (generate: openssl rand -hex 32)
+POSTGRES_PASSWORD=<random-64-char>
+MINIO_SECRET_KEY=<random-32-char>
+KEYCLOAK_ADMIN_PASSWORD=<random-32-char>
+OUTLINE_SECRET_KEY=<random-64-char>
+OUTLINE_UTILS_SECRET=<random-64-char>
+```
+
+### Step 2: Production Compose File
+
+Create `infrastructure/docker-compose.prod.yml`:
 
 ```yaml
-# infrastructure/litellm/config.yaml
-model_list:
-  - model_name: deepseek-cheap     # Simple lookups, agent tasks
-    litellm_params:
-      model: deepseek/deepseek-chat
-      api_key: ${DEEPSEEK_API_KEY}
+# Override for cloud deployment — subdomain routing + Let's Encrypt.
+# Use together with docker-compose.yml:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 
-  - model_name: deepseek-standard  # Primary RAG generation
-    litellm_params:
-      model: deepseek/deepseek-v4-pro
-      api_key: ${DEEPSEEK_API_KEY}
+services:
+  traefik:
+    ports:
+      - "80:80"
+      - "443:443"
+    command:
+      - --entrypoints.web.address=:80
+      - --entrypoints.web.http.redirections.entrypoint.to=websecure
+      - --entrypoints.websecure.address=:443
+      - --certificatesresolvers.letsencrypt.acme.email=${LETSENCRYPT_EMAIL:-admin@demo.com}
+      - --certificatesresolvers.letsencrypt.acme.storage=/letsencrypt/acme.json
+      - --certificatesresolvers.letsencrypt.acme.httpchallenge.entrypoint=web
+      - --providers.file.filename=/etc/traefik/dynamic.yml
+    volumes:
+      - ./letsencrypt:/letsencrypt
 
+  # ── Frontend services exposed via subdomains ──
+
+  chat-ui:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.chat-ui.rule=Host(`copilot.${DOMAIN}`)"
+      - "traefik.http.routers.chat-ui.entrypoints=websecure"
+      - "traefik.http.routers.chat-ui.tls.certresolver=letsencrypt"
+
+  portal:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.portal.rule=Host(`portal.${DOMAIN}`) || Host(`admin.${DOMAIN}`)"
+      - "traefik.http.routers.portal.entrypoints=websecure"
+      - "traefik.http.routers.portal.tls.certresolver=letsencrypt"
+
+  outline:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.outline.rule=Host(`outline.${DOMAIN}`)"
+      - "traefik.http.routers.outline.entrypoints=websecure"
+      - "traefik.http.routers.outline.tls.certresolver=letsencrypt"
+    environment:
+      URL: https://outline.${DOMAIN}
+
+  nextcloud:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nextcloud.rule=Host(`nextcloud.${DOMAIN}`)"
+      - "traefik.http.routers.nextcloud.entrypoints=websecure"
+      - "traefik.http.routers.nextcloud.tls.certresolver=letsencrypt"
+
+  gitea:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.gitea.rule=Host(`gitea.${DOMAIN}`)"
+      - "traefik.http.routers.gitea.entrypoints=websecure"
+      - "traefik.http.routers.gitea.tls.certresolver=letsencrypt"
+
+  adminer:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.adminer.rule=Host(`adminer.${DOMAIN}`)"
+      - "traefik.http.routers.adminer.entrypoints=websecure"
+      - "traefik.http.routers.adminer.tls.certresolver=letsencrypt"
+
+  # ── Keycloak behind Traefik (OAuth callback URLs must match) ──
+  keycloak:
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.keycloak.rule=Host(`portal.${DOMAIN}`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`))"
+      - "traefik.http.routers.keycloak.entrypoints=websecure"
+      - "traefik.http.routers.keycloak.tls.certresolver=letsencrypt"
+    environment:
+      KC_HOSTNAME: portal.${DOMAIN}
+      KC_HOSTNAME_ADMIN: portal.${DOMAIN}
 ```
 
-Smart router classifies queries: simple → deepseek-chat, standard → deepseek-v4-pro, complex → deepseek-v4-pro.
+### Step 3: Production Traefik Routes
 
-## Data Persistence
+Create `infrastructure/traefik/dynamic.prod.yml`:
 
-All data mounted to `./data/` on host. Survives `docker compose down -v`:
+```yaml
+# Same as dynamic.yml but with production API routes.
+# The portal routes remain unchanged — Traefik path-based routing handles /api/v1/*.
+http:
+  routers:
+    ingestion-api:
+      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
+      service: ingestion-api
+      entryPoints: ["websecure"]
+      tls:
+        certResolver: letsencrypt
 
+    query-api:
+      rule: "PathPrefix(`/api/v1/query`)"
+      service: query-api
+      entryPoints: ["websecure"]
+      tls:
+        certResolver: letsencrypt
+
+    chat-api:
+      rule: "PathPrefix(`/api/v1/chat`)"
+      service: query-api
+      entryPoints: ["websecure"]
+      tls:
+        certResolver: letsencrypt
+
+    management-api:
+      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
+      service: management-api
+      entryPoints: ["websecure"]
+      tls:
+        certResolver: letsencrypt
+
+  services:
+    ingestion-api:
+      loadBalancer:
+        servers:
+          - url: http://ingestion-api:8100
+    query-api:
+      loadBalancer:
+        servers:
+          - url: http://query-api:8200
+    management-api:
+      loadBalancer:
+        servers:
+          - url: http://management-api:8300
 ```
-./data/
-├── postgres/     → All databases (users, docs, registry, audit, Keycloak)
-├── redpanda/     → Kafka messages
-├── minio/        → Static files + document backups
-├── qdrant/       → Vector embeddings
-├── redis/        → Cache (Outline sessions, LiteLLM)
-├── prometheus/   → Metrics time-series
-└── grafana/      → Dashboard configs
+
+### Step 4: Portal Configuration
+
+Portal pages (`index.html`, `admin.html`, `qdrant-explorer.html`) reference links to data sources and APIs. For production, update these URLs in `services/portal/`:
+
+| Localhost | Production |
+|-----------|------------|
+| `http://localhost:6030` | `https://outline.demo.com` |
+| `http://localhost:6031` | `https://gitea.demo.com` |
+| `http://localhost:6032` | `https://nextcloud.demo.com` |
+| `http://localhost:6024` | `https://adminer.demo.com` |
+| `http://localhost:6003` (Qdrant) | `https://portal.demo.com/qdrant-explorer.html` (API proxy) |
+
+The Qdrant Explorer page calls Qdrant directly — for production, add a Traefik route:
+```yaml
+qdrant-api:
+  rule: "Host(`portal.${DOMAIN}`) && PathPrefix(`/qdrant-api`)"
+  service: qdrant
+  middlewares: ["qdrant-strip"]
+qdrant-strip:
+  stripPrefix:
+    prefixes: ["/qdrant-api"]
+```
+Then update `qdrant-explorer.html` default Qdrant URL to `/qdrant-api`.
+
+### Step 5: Keycloak Realm Update
+
+Keycloak OAuth redirect URIs must match production URLs. After first start, update in Keycloak Admin (`https://portal.demo.com/admin/acmecorp/console`):
+
+For each client (`portal`, `rag-api`, `rag-ui`):
+- **Valid Redirect URIs**: `https://portal.demo.com/*`, `https://copilot.demo.com/*`
+- **Web Origins**: `https://portal.demo.com`, `https://copilot.demo.com`
+
+Or export realm with `KEYCLOAK_FRONTEND_URL=https://portal.demo.com` and re-import.
+
+### Step 6: Data Source Configuration
+
+After deployment, register data sources with production URLs:
+
+**Nextcloud**:
+```json
+{
+  "name": "Nextcloud",
+  "source_type": "nextcloud",
+  "config": {
+    "base_url": "https://nextcloud.demo.com",
+    "username": "admin",
+    "password": "changeme123",
+    "folders": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
 ```
 
-## Accessing UIs
+**Outline Wiki**:
+```json
+{
+  "name": "Outline Wiki",
+  "source_type": "outline",
+  "config": {
+    "api_base_url": "https://outline.demo.com",
+    "public_url": "https://outline.demo.com",
+    "api_token": "<outline-api-key>",
+    "collections": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}
+```
 
-| Service | URL | Credentials |
-|---------|-----|-------------|
-| Query API health | http://localhost:8200/health | — |
-| Redpanda Console | http://localhost:8085 | — |
-| MinIO Console | http://localhost:9001 | minioadmin / changeme_minio_2024 |
-| Keycloak Admin | http://localhost:8081 | admin / changeme_keycloak_2024 |
-| Keycloak Account | http://localhost:8081/realms/acmecorp/account | alice.chen / changeme123 |
-| Grafana | http://localhost:3000 | admin / changeme_grafana_2024 |
-| Jaeger | http://localhost:16686 | — |
-| Outline Wiki | http://localhost:3003 | admin@acmecorp.com / changeme123 |
-| Gitea | http://localhost:3004 | admin / changeme123 |
+### Step 7: Deploy
 
-## Pre-Seeded Users (28 representative accounts)
+```bash
+# Copy data from local
+rsync -avz ./data/ user@cloud-host:/opt/ragpipeline/data/
+
+# Start with production overlay
+docker compose \
+  -f infrastructure/docker-compose.yml \
+  -f infrastructure/docker-compose.prod.yml \
+  up -d
+
+# Verify
+curl https://portal.demo.com/health
+curl https://copilot.demo.com/
+```
+
+### Service URLs (Production)
+
+| Service | URL |
+|---------|-----|
+| Portal | `https://portal.demo.com` |
+| Copilot | `https://copilot.demo.com` |
+| RAG Admin | `https://portal.demo.com/admin.html` |
+| Qdrant Explorer | `https://portal.demo.com/qdrant-explorer.html` |
+| Outline Wiki | `https://outline.demo.com` |
+| Nextcloud | `https://nextcloud.demo.com` |
+| Gitea | `https://gitea.demo.com` |
+| Adminer | `https://adminer.demo.com` |
+| Keycloak Admin | `https://portal.demo.com/admin/acmecorp/console` |
+
+All HTTPS via Let's Encrypt. Traefik auto-renews certs.
+
+### Troubleshooting
+
+**Let's Encrypt rate limit**: Use staging first:
+```yaml
+--certificatesresolvers.letsencrypt.acme.caserver=https://acme-staging-v02.api.letsencrypt.org/directory
+```
+
+**DNS not propagated**: Verify with `dig outline.demo.com` or `nslookup`.
+
+**Portal links broken**: Check `services/portal/*.html` for remaining `localhost` references. The portal is volume-mounted to nginx — edits take effect immediately without rebuild.
+
+**Ports**: Cloud host needs ports 80 and 443 open (firewall/security group).
+
+**Data copy**: `./data/` contains PostgreSQL, Qdrant, MinIO, Redis, Keycloak H2. Copy the entire directory for a complete migration of users, docs, vectors, and configurations.
+```
+
+## Pre-Seeded Users
 
 All passwords: `changeme123`
 
-| User | Department | Role | Tenant |
-|------|-----------|------|--------|
-| alice.chen | Engineering | admin | AcmeCorp |
-| bob.martinez | Engineering | editor | AcmeCorp |
-| dave.thompson | HR | admin | AcmeCorp |
-| frank.okonkwo | Legal | admin | AcmeCorp |
-| eve.nakamura | Operations | admin | AcmeCorp |
-| grace.liu | Engineering (AI/ML) | admin | AcmeCorp |
-| sarah.mitchell | Legal | admin | AcmeCorp |
-| janet.williams | Executive | admin | AcmeCorp |
-| admin | Platform Engineering | admin | Platform |
-| auditor.smith | External Audit | viewer | AuditPartners |
+| User | Department | Role |
+|------|-----------|------|
+| alice.chen | Engineering | rag-admin |
+| bob.martinez | Engineering | editor |
+| diana.chen | Legal | editor |
+| frank.okonkwo | Legal | rag-admin |
+| admin | Platform Engineering | rag-admin |
+| auditor.smith | External Audit | viewer |
 
-Full list: 28 users. Full directory: 10,000 users in PostgreSQL.
+## Reset
 
-## Troubleshooting
-
-### DeepSeek API key not set
-```
-litellm: AuthenticationError: invalid API key
-```
-**Fix**: Set `DEEPSEEK_API_KEY` in `infrastructure/.env` and restart litellm.
-
-### Presidio image pull fails
-```
-mcr.microsoft.com/presidio-analyzer:latest: not found
-```
-**Fix**: Check internet. Presidio images are ~2GB each first pull. Be patient.
-
-### Go build fails
-```
-go: go.mod requires go >= 1.25
-```
-**Fix**: `golang:alpine` Docker image includes latest Go. Should auto-resolve.
-
-### Port conflicts
-```
-bind: address already in use
-```
-**Fix**: Free ports 80, 443, 3000, 3001, 3003, 3004, 4000, 5432, 6333, 6379, 8080-8085, 8500-8501, 9000-9001, 9090, 11434, 16686, 19092.
-
-### Reset everything
 ```bash
-docker compose -f infrastructure/docker-compose.yml down -v
-rm -rf ./data/
+docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml down -v
+rm -rf ./data/ ./letsencrypt/
 ```

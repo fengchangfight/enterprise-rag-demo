@@ -311,6 +311,11 @@ func (c *NextcloudConnector) FetchByRef(ctx context.Context, ref string) (*model
 }
 
 func (c *NextcloudConnector) download(ctx context.Context, href, ref string) ([]byte, string, error) {
+	// PROPFIND responses return absolute paths (no scheme/host); normalize to a
+	// full URL so http.Client.Do can route the request.
+	if !strings.HasPrefix(href, "http://") && !strings.HasPrefix(href, "https://") {
+		href = c.baseURL + href
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, href, nil)
 	if err != nil {
 		return nil, "", err

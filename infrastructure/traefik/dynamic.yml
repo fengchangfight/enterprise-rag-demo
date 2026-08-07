@@ -1,7 +1,7 @@
 http:
   routers:
     ingestion-api:
-      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`)"
+      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
       service: ingestion-api
       entryPoints: ["web"]
     query-api:
