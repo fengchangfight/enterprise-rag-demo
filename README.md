@@ -1,260 +1,238 @@
+<p align="center">
+  <img src="docs/screenshots/mainportal.png" alt="RAG Pipeline Portal" width="800">
+</p>
+
 # RAG Pipeline — Enterprise POC
 
-Production-grade RAG (Retrieval-Augmented Generation) pipeline prototype.
-Full ingestion → query flow with 20+ Docker Compose services.
-All open-source enterprise components.
+**Production-grade RAG (Retrieval-Augmented Generation) pipeline.** Connect heterogeneous data sources → ingest, chunk, embed, index → chat with citations, ACL, and multi-tenant isolation. 20+ services on Docker Compose. Open-source enterprise stack.
 
-## Architecture
+<p align="center">
+  <a href="#-what-it-does">Features</a> •
+  <a href="#-screenshots">Screenshots</a> •
+  <a href="#-quick-start">Quick Start</a> •
+  <a href="##documentation">Docs</a> •
+  <a href="#-tech-stack">Stack</a> •
+  <a href="#-deployment">Deploy</a>
+</p>
 
-```
-Data Sources (Nextcloud group folders)
-  → Connector (ingestion-api) → raw files to MinIO, refs to Redpanda
-    → Normalizer (parse + PII redact) → Chunker → Embedding → Indexer
-      → Qdrant (vectors) + PostgreSQL (metadata + full text)
-        → Query API → LiteLLM → DeepSeek API
-          → Response + Sources
-```
+---
 
-Content never travels through the message bus: the connector uploads raw
-files to MinIO (`raw-documents` bucket) and only a `content_ref` envelope
-(<1KB) is published to `raw.documents`; downstream topics carry IDs only,
-with document/chunk content stored in PostgreSQL.
+## 🧠 What It Does
 
-See [docs/01-architecture.md](docs/01-architecture.md) for full architecture.
+| Capability | How |
+|---|---|
+| **Multi-source ingestion** | Nextcloud (WebDAV), Outline Wiki (REST), PostgreSQL, MinIO — one connector interface. Add new source types by implementing `SourceConnector` in Go. |
+| **Flexible pipelines** | Per-tenant ingestion + query pipelines: pick chunker, embedding model, reranker, LLM. Chain stages visually in RAG Admin or via API. Binding precedence: instance > source-type > tenant default. |
+| **Collection-per-scenario** | Each pipeline can target a separate Qdrant collection — e.g. `legal_docs` for compliance search, `engineering` for code/wiki search — all from the same cluster. |
+| **ACL-aware retrieval** | Nextcloud group folders → `acl_tags` on chunks. Query-time pre-filter in Qdrant + BM25: tagged chunks visible only when user groups intersect. Fail-closed when ACL is on. |
+| **Full + incremental crawl** | Trigger full crawl via API or let the **live-traffic crawler** intercept file access events from Nextcloud/Outline and re-crawl only changed documents automatically. |
+| **PII redaction** | Microsoft Presidio pipeline: detect + redact PERSON, EMAIL, PHONE, IP, CREDIT_CARD, etc. per chunk, configurable per pipeline. |
+| **Copilot chat with citations** | Multi-turn conversation with context compaction, inline citations (source type, page, snippet, score), streaming SSE, PostgreSQL-backed persistence. |
+| **Citation confidence** | Each citation carries relevance score from reranker. Reranker model configurable per query pipeline. |
+| **Multi-embedding** | Register any embedding model (ZhipuAI, OpenAI, local) in model registry. Bind different models to different collections/pipelines. |
+| **Multi-tenant** | 3 pre-seeded tenants (AcmeCorp / AuditPartners / Platform), Keycloak SSO, JWT group claims → automatic ACL group resolution. |
+| **Enterprise resilience** | Circuit breakers, rate limiting, semantic cache, smart query routing (cheap/standard/premium LLM tiers), structured JSON logging with correlation IDs. |
+| **Observability** | Prometheus metrics, Grafana dashboards, Jaeger distributed tracing. Admin dashboard with tenant health snapshot. |
 
-## Quick Start (Local Dev)
+## 📸 Screenshots
+
+### Copilot Chat — Ask your documents
+
+Ask questions across all connected data sources. Inline citations with source type, snippet, and relevance score. Multi-turn with automatic context compaction.
+
+<p align="center">
+  <img src="docs/screenshots/copilot.png" alt="Copilot Chat UI" width="700">
+</p>
+
+### RAG Admin — Data Sources
+
+Configure connectors for Nextcloud, Outline Wiki, PostgreSQL, and more. Folder-to-ACL-tag mapping. Per-source pipeline binding.
+
+<p align="center">
+  <img src="docs/screenshots/ragdatasources.png" alt="RAG Admin Data Sources" width="700">
+</p>
+
+### RAG Admin — Ingestion Pipeline
+
+Visual pipeline editor. Click stages to swap chunkers, embedding models, redaction settings. Changes versioned on save.
+
+<p align="center">
+  <img src="docs/screenshots/ragingestionpipeline.png" alt="Ingestion Pipeline Config" width="700">
+</p>
+
+### RAG Admin — Query Pipeline & Models
+
+Pick retrieval strategy, reranker, generation model. Model registry with multiple embedding + LLM backends.
+
+<p align="center">
+  <img src="docs/screenshots/querypipelineandmodel.png" alt="Query Pipeline and Model Config" width="700">
+</p>
+
+### Real Data Sources
+
+The pipeline ingests real documents — not demo fixtures.
+
+<table>
+<tr>
+<td width="50%"><b>Nextcloud</b> — 1,004 documents: RFCs, agent docs, tutorials, PDFs, Excel files, across group folders with ACL boundaries.</td>
+<td width="50%"><b>Outline Wiki</b> — 231 documents: GDPR articles, Kubernetes internals, security checklists.</td>
+</tr>
+<tr>
+<td><img src="docs/screenshots/nextcloud.png" alt="Nextcloud"></td>
+<td><img src="docs/screenshots/outlinewiki.png" alt="Outline Wiki"></td>
+</tr>
+</table>
+
+---
+
+## 🚀 Quick Start
 
 ### Prerequisites
 - Docker 24+ & Docker Compose v2
 - 16GB+ RAM, 30GB free disk
-- Windows: Docker Desktop with WSL2
+- DeepSeek API key (LLM) + ZhipuAI API key (embedding)
 
 ### Setup
 
 ```bash
-# 1. Copy environment
 cp infrastructure/.env.example infrastructure/.env
-#    Fill in DEEPSEEK_API_KEY / ZHIPUAI_API_KEY (cloud LLM + embedding)
+# Fill in DEEPSEEK_API_KEY / ZHIPUAI_API_KEY
 
-# 2. Start all services
 docker compose -f infrastructure/docker-compose.yml up -d
+# Wait 2-3 min first time
 
-# 3. Wait for services (2-3 min first time)
-docker compose -f infrastructure/docker-compose.yml ps
-
-# 4. Health check
 bash scripts/health-check.sh
 ```
 
-### Cloud Production
+Open **http://localhost:6013** — the portal, admin page, and Copilot are all served through Traefik.
 
 ```bash
-# On cloud host with domain DNS configured:
+# Quick ingestion cycle
+TENANT=00000000-0000-0000-0000-000000000001
+API=http://localhost:6013/api/v1
+
+# 1. Register a data source
+curl -X POST $API/sources -H "Content-Type: application/json" -d '{
+  "tenant_id": "'$TENANT'",
+  "source_type": "nextcloud",
+  "name": "AcmeCorp Documents",
+  "config": {
+    "base_url": "http://nextcloud:80",
+    "username": "admin", "password": "changeme123",
+    "folders": {"Engineering": "engineering", "Legal": "legal"}
+  }
+}'
+
+# 2. Trigger full crawl
+curl -X POST $API/ingest -H "Content-Type: application/json" -d '{
+  "tenant_id": "'$TENANT'",
+  "source_id": "SOURCE_UUID",
+  "mode": "full"
+}'
+
+# 3. Query
+curl -X POST $API/query -H "Content-Type: application/json" -d '{
+  "tenant_id": "'$TENANT'",
+  "query": "What is the data retention policy?",
+  "stream": false
+}'
+```
+
+---
+
+### Cloud Deploy
+
+```bash
 cp infrastructure/.env.example infrastructure/.env
-# Fill in API keys + DOMAIN + LETSENCRYPT_EMAIL
+# Fill in DOMAIN + LETSENCRYPT_EMAIL + API keys
 
 docker compose -f infrastructure/docker-compose.yml -f infrastructure/docker-compose.prod.yml up -d
 ```
 
-See [docs/05-deployment.md](docs/05-deployment.md) for full deployment guide.
+Set DNS: `*.junshituan.com` → cloud host IP. Traefik handles TLS via existing Let's Encrypt certs.
 
-### Quick Ingestion & Query
+---
 
-All APIs go through the Traefik gateway at `http://localhost:6013` (local) or `https://portal.junshituan.com` (cloud).
-The same flows are available in the **RAG Admin** page (see UI Access below).
+## 📁 Architecture
 
-```bash
-TENANT=00000000-0000-0000-0000-000000000001
-API=http://localhost:6013/api/v1
-
-# 1. Register a Nextcloud source (group folders; folder boundary = ACL tag)
-curl -X POST $API/sources -H "Content-Type: application/json" -d "{
-  \"tenant_id\": \"$TENANT\",
-  \"source_type\": \"nextcloud\",
-  \"name\": \"Nextcloud Group Folders\",
-  \"config\": {
-    \"base_url\": \"http://nextcloud:80\",
-    \"username\": \"admin\",
-    \"password\": \"changeme123\",
-    \"folders\": {\"Engineering\": \"engineering\", \"Legal\": \"legal\"}
-  }
-}"
-
-# 2. Trigger a full crawl (async; filter.folder / filter.limit optional)
-curl -X POST $API/ingest -H "Content-Type: application/json" -d "{
-  \"tenant_id\": \"$TENANT\",
-  \"source_id\": \"SOURCE_UUID\",
-  \"mode\": \"full\"
-}"
-
-# 3. Poll job status
-curl $API/ingest/JOB_UUID/status
-
-# 4. Query
-curl -X POST $API/query -H "Content-Type: application/json" -d "{
-  \"tenant_id\": \"$TENANT\",
-  \"query\": \"What is the data retention policy?\",
-  \"stream\": false
-}"
+```
+Data Sources (Nextcloud, Outline, PostgreSQL, MinIO)
+  → Ingestion API (Go) → MinIO (raw) / Redpanda (events)
+    → Normalizer (parse + PII redact) → Chunker → Embedding → Indexer
+      → Qdrant (vectors) + PostgreSQL (metadata + BM25)
+        → Query API (Python) → LiteLLM → DeepSeek
+          → Response + Citations (ACL-filtered)
 ```
 
-### Ingestion configuration
+Content: object storage & PostgreSQL. Redpanda carries lightweight envelopes (<1KB). Workers are independent consumers — scale each independently.
 
-Chunking / embedding / PII-redaction parameters live in the default
-pipeline's `pipeline_config.ingestion` block (PostgreSQL
-`pipeline_registry`). The **RAG Admin** page (`/admin.html`, requires
-Keycloak login with the `rag-admin` role) provides a visual pipeline
-editor: ingestion and query chains rendered as clickable stage cards —
-click a node to pick a module and edit its parameters, no raw JSON
-needed. Nodes are assembled from *standard modules* only: models come
-from the `model_registry` (Module Registry section on the same page),
-strategies come from the capability catalog (`GET /api/v1/modules/catalog`).
-Saving validates both client-side and server-side (422 with per-node
-field errors) and creates a new pipeline version. The admin page
-deliberately does not browse individual documents: per-document
-ingestion status is inspected via **Adminer** (see UI Access below;
-server `postgres`, database `ragpipeline`, tables `documents` /
-`chunks` / `ingestion_jobs`).
+Full architecture: [docs/01-architecture.md](docs/01-architecture.md)
 
-Pipelines bind to sources with the precedence
-**instance override > source-type binding > tenant default**: a source
-type (e.g. `nextcloud`) binds one pipeline for all its instances
-(`PUT /api/v1/pipeline-bindings`), a single instance may override via
-`pipeline_name` in its config, and everything else falls back to the
-tenant's default pipeline. Workers reload pipeline config every 60s;
-env vars (`CHUNK_SIZE_CHARS`, `CHUNK_OVERLAP_CHARS`,
-`EMBEDDING_BATCH_SIZE`, `REDACTION_ENABLED`) override it.
+---
 
-```json
-"ingestion": {
-  "chunking":  {"chunk_size_chars": 2048, "chunk_overlap_chars": 512},
-  "embedding": {"model": "zhipu-embedding-2", "batch_size": 32},
-  "redaction": {"enabled": true, "classifications": ["public", "internal"],
-                "entities": ["PERSON", "EMAIL_ADDRESS", "PHONE_NUMBER", "..."]}
-}
-```
+## 📖 Documentation
 
-### Access control (ACL)
+| Doc | |
+|---|---|
+| [01 — Architecture](docs/01-architecture.md) | Pipeline design, data flow, component interaction |
+| [02 — Data Model](docs/02-data-model.md) | PostgreSQL schemas, Qdrant payloads, MinIO layout |
+| [03 — API Design](docs/03-api-design.md) | REST API contracts, auth, error handling |
+| [04 — Component Details](docs/04-component-details.md) | Deep-dive per service |
+| [05 — Deployment](docs/05-deployment.md) | DevOps playbook, SSL, backup, scaling |
+| [06 — Evaluation](docs/06-evaluation.md) | RAGAS benchmarks, eval methodology |
 
-OpenFGA has been removed (overkill for this POC). ACL is now simple
-tag-based filtering, applied as a **pre-filter** at retrieval time:
+---
 
-- **Crawl time**: each Nextcloud group folder maps to an `acl_tags` label
-  (e.g. `engineering`, `legal`) stored on every chunk in PostgreSQL
-  (`chunks.acl_tags`) and in the Qdrant payload.
-- **Query time**: both Qdrant dense ANN and PostgreSQL BM25 apply the ACL
-  filter before returning candidates:
-  - untagged chunks are visible to everyone;
-  - tagged chunks are visible only when the user's groups intersect the
-    chunk's tags (OR logic).
-- User groups in the POC come from the `X-User-Groups` header or
-  `user_groups` in the query body; production should source them from
-  Keycloak JWT claims.
-- No groups + `ACL_ENABLED=true` (default) → fail-closed: only untagged
-  chunks pass. Set `ACL_ENABLED=false` to disable filtering entirely.
-- A local `ACLFilter` in `query-api` remains as a defensive secondary check.
+## 🔧 Tech Stack
 
-## Tech Stack
+| Layer | Technology |
+|---|---|
+| Gateway | Traefik v3 (routing, TLS, SSO path proxying) |
+| Message Queue | Redpanda (Kafka-compatible, no ZooKeeper) |
+| Vector DB | Qdrant (dense ANN + payload filtering) |
+| Metadata DB | PostgreSQL 16 (BM25 full-text, document/chunk metadata) |
+| Object Store | MinIO (S3-compatible, raw document storage) |
+| LLM Gateway | LiteLLM → DeepSeek API |
+| Embedding | ZhipuAI embedding-2 (pluggable via model registry) |
+| PII Redaction | Microsoft Presidio (entity detection + anonymization) |
+| Doc Parsing | Unstructured.io API |
+| SSO | Keycloak (OIDC, multi-realm, group-based ACL) |
+| Observability | Prometheus + Grafana + Jaeger |
 
-| Component | Technology | Host Port |
-|-----------|-----------|-----------|
-| API Gateway | Traefik v3 | 6013 (web), 6015 (dashboard) |
-| Message Queue | Redpanda (Kafka API) | 6006 |
-| Vector DB | Qdrant | 6002/6003 |
-| Metadata DB | PostgreSQL 16 | 6000 |
-| Object Storage | MinIO (S3 API) | 6004/6005 |
-| SSO | Keycloak | 6010 |
-| LLM Gateway | LiteLLM → DeepSeek API | 6016 |
-| Embedding | ZhipuAI embedding-2 (cloud) | 8400 (internal) |
-| PII Redaction | Microsoft Presidio | 6017/6018 |
-| Doc Parsing | Unstructured.io API | 6025 |
-| Observability | Prometheus, Grafana, Jaeger | 6019, 6020, 6021 |
-
-## Services
-
-| Service | Language | Port | Purpose |
-|---------|----------|------|---------|
-| ingestion-api | Go | 8100 | Ingestion REST API + connectors (Nextcloud WebDAV, MinIO, PostgreSQL) |
-| query-api | Python | 8200 | RAG query orchestration |
-| management-api | Go | 8300 | Model/prompt/pipeline registry |
-| embedding-service | Python | 8400 | ZhipuAI embedding proxy |
-| normalizer-worker | Python | — | Parse (Unstructured) → PII redact → unified schema |
-| chunker-worker | Python | — | Sliding window chunking (configurable) |
-| embedding-worker | Python | — | Batch embedding calls |
-| indexer-worker | Python | — | Qdrant + PG upserts |
-
-## Documentation
-
-- [01 — Architecture](docs/01-architecture.md)
-- [02 — Data Model](docs/02-data-model.md)
-- [03 — API Design](docs/03-api-design.md)
-- [04 — Component Details](docs/04-component-details.md)
-- [05 — Deployment](docs/05-deployment.md)
-- [06 — Evaluation](docs/06-evaluation.md)
-
-## UI Access
-
-### Local Dev (http://localhost)
-
-| UI | URL | Credentials |
-|----|-----|-------------|
-| Portal (Home) | http://localhost:6013 | — |
-| RAG Admin | http://localhost:6013/admin.html | Keycloak SSO |
-| Chat UI | http://localhost:6013/chat/ | Keycloak SSO |
-| Traefik Dashboard | http://localhost:6015 | — |
-| Redpanda Console | http://localhost:6008 | — |
-| MinIO Console | http://localhost:6005 | minioadmin / changeme_minio_2024 |
-| Keycloak Admin | http://localhost:6010 | admin / changeme_keycloak_2024 |
-| Grafana | http://localhost:6020 | admin / changeme_grafana_2024 |
-| Jaeger | http://localhost:6021 | — |
-| Adminer (PostgreSQL) | http://localhost:6024 | ragadmin / changeme_rag_2024 |
-
-### Cloud Prod (https://*.junshituan.com)
-
-| UI | URL | Credentials |
-|----|-----|-------------|
-| Portal (Home) | https://portal.junshituan.com | — |
-| Chat UI | https://copilot.junshituan.com | Keycloak SSO |
-| RAG Admin | https://portal.junshituan.com/admin.html | Keycloak SSO |
-| Keycloak Admin | https://portal.junshituan.com/admin | admin / changeme_keycloak_2024 |
-
-## Project Structure
+## 🏗️ Project Structure
 
 ```
 ragpipeline/
-├── docs/                     # Design documents
-├── infrastructure/           # Docker Compose + configs
-│   ├── docker-compose.yml
-│   ├── postgres/init/        # SQL schemas + seed data
-│   ├── keycloak/             # Realm config
-│   ├── litellm/              # LLM routing
-│   ├── prometheus/           # Metrics config
-│   └── grafana/              # Dashboards
+├── docs/                    # Design docs + screenshots
+├── infrastructure/          # Docker Compose, Traefik, Keycloak, Postgres, Prometheus
 ├── services/
-│   ├── ingestion-api/        # Go REST API + connectors
-│   ├── query-api/            # Python FastAPI
-│   ├── management-api/       # Go REST API
-│   ├── embedding-service/    # Python FastAPI
-│   ├── ingestion-workers/    # Python consumers
-│   ├── crawler/              # Standalone Nextcloud crawler (manual/debug)
-│   ├── portal/               # Static portal + RAG Admin page
-│   └── chat-ui/              # Static chat UI
-├── lib/
-│   ├── go-common/            # Go shared models
-│   └── py-common/            # Python schemas + Kafka client
-├── evaluation/               # RAGAS eval runner
-├── scripts/                  # Setup + sample data
+│   ├── ingestion-api/       # Go REST API + source connectors
+│   ├── query-api/           # Python FastAPI — RAG orchestration + chat
+│   ├── management-api/      # Go REST API — model/pipeline/tenant registry
+│   ├── embedding-service/   # Python FastAPI — embedding proxy
+│   ├── ingestion-workers/   # Python consumers (normalize, chunk, embed, index)
+│   ├── portal/              # Static portal + RAG Admin SPA
+│   └── chat-ui/             # Copilot chat SPA
+├── lib/                     # Shared Go + Python libraries
+├── evaluation/              # RAGAS eval suite
+├── scripts/                 # Health checks, seed data
 └── README.md
 ```
 
-## Multi-Tenancy
+## 🔐 UI Access
 
-Three pre-seeded tenants (AcmeCorp / AuditPartners / Platform) and 28
-representative users in the Keycloak `acmecorp` realm (e.g. alice.chen —
-admin). See [docs/16-enterprise-directory.md](docs/16-enterprise-directory.md)
-for the full directory model and [docs/17-tenant-model.md](docs/17-tenant-model.md)
-for tenant boundaries.
+| UI | Local URL | Prod URL |
+|---|---|---|
+| Portal | http://localhost:6013 | https://portal.junshituan.com |
+| Copilot Chat | http://localhost:6013/copilot | https://copilot.junshituan.com |
+| RAG Admin | http://localhost:6013/admin.html | https://portal.junshituan.com/admin.html |
+| Keycloak | http://localhost:6010 | https://auth.junshituan.com |
+| Adminer (DB) | http://localhost:6024 | — |
+| Grafana | http://localhost:6020 | — |
+| Jaeger | http://localhost:6021 | — |
 
-## License
+---
+
+## 📄 License
 
 MIT — POC prototype. Not for production without security review.

@@ -47,37 +47,56 @@ async def _get_pg_pool() -> asyncpg.Pool:
 
 
 async def _ensure_tables():
-    """Create chat tables if they don't exist (idempotent).
-    Drops any accidental type-level entries with the same name first
-    (PostgreSQL confuses types + tables in CREATE TABLE IF NOT EXISTS)."""
+    """Create chat tables if they don't exist (idempotent, multi-worker safe).
+
+    Uses pg_catalog.pg_class (relkind='r') to check for a proper table —
+    not the auto-created composite type that shares the name. A stale TYPE
+    from a failed prior run is dropped before creation.
+    """
     pool = await _get_pg_pool()
     async with pool.acquire() as conn:
-        await conn.execute("DROP TYPE IF EXISTS chat_conversations CASCADE")
-        await conn.execute("DROP TYPE IF EXISTS chat_messages CASCADE")
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS chat_conversations (
-                id UUID PRIMARY KEY,
-                title VARCHAR(255) NOT NULL DEFAULT 'New Chat',
-                message_count INTEGER NOT NULL DEFAULT 0,
-                total_tokens BIGINT NOT NULL DEFAULT 0,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        await conn.execute("""
-            CREATE TABLE IF NOT EXISTS chat_messages (
-                id UUID PRIMARY KEY,
-                conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
-                role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
-                content TEXT NOT NULL,
-                citations JSONB DEFAULT '[]',
-                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-            )
-        """)
-        await conn.execute("""
-            CREATE INDEX IF NOT EXISTS idx_chat_messages_conv
-            ON chat_messages(conversation_id, created_at)
-        """)
+        await conn.execute("SELECT pg_advisory_lock(1234567890)")
+        try:
+            exists = await conn.fetchval("""
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_class c
+                    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                    WHERE c.relname = 'chat_conversations'
+                      AND c.relkind  = 'r'
+                      AND n.nspname  = 'public'
+                )
+            """)
+            if not exists:
+                # Stale composite type from a failed prior run blocks CREATE TABLE.
+                await conn.execute("DROP TYPE IF EXISTS chat_conversations CASCADE")
+                await conn.execute("DROP TYPE IF EXISTS chat_messages CASCADE")
+
+                await conn.execute("""
+                    CREATE TABLE chat_conversations (
+                        id UUID PRIMARY KEY,
+                        title VARCHAR(255) NOT NULL DEFAULT 'New Chat',
+                        message_count INTEGER NOT NULL DEFAULT 0,
+                        total_tokens BIGINT NOT NULL DEFAULT 0,
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                """)
+                await conn.execute("""
+                    CREATE TABLE chat_messages (
+                        id UUID PRIMARY KEY,
+                        conversation_id UUID NOT NULL REFERENCES chat_conversations(id) ON DELETE CASCADE,
+                        role VARCHAR(20) NOT NULL CHECK (role IN ('user', 'assistant')),
+                        content TEXT NOT NULL,
+                        citations JSONB DEFAULT '[]',
+                        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                    )
+                """)
+                await conn.execute("""
+                    CREATE INDEX IF NOT EXISTS idx_chat_messages_conv
+                    ON chat_messages(conversation_id, created_at)
+                """)
+        finally:
+            await conn.execute("SELECT pg_advisory_unlock(1234567890)")
     logger.info("Chat tables ready")
 
 

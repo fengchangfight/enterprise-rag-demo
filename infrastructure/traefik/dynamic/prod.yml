@@ -130,14 +130,14 @@ http:
 
     # --- Keycloak on subdomains (same-origin SSO) ---
     portal-keycloak:
-      rule: "Host(`portal.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      rule: "Host(`portal.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin/`))"
       entryPoints: ["websecure"]
       tls: {}
       service: keycloak
       priority: 100
 
     copilot-keycloak:
-      rule: "Host(`copilot.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      rule: "Host(`copilot.junshituan.com`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin/`))"
       entryPoints: ["websecure"]
       tls: {}
       service: keycloak

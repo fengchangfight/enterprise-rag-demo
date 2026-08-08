@@ -19,7 +19,7 @@ http:
 
     # --- Keycloak paths on localhost (higher prio to override portal) ---
     localhost-keycloak:
-      rule: "Host(`localhost`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin`))"
+      rule: "Host(`localhost`) && (PathPrefix(`/realms`) || PathPrefix(`/js`) || PathPrefix(`/resources`) || PathPrefix(`/admin/`))"
       entryPoints: ["web"]
       service: keycloak
       priority: 100
@@ -31,6 +31,31 @@ http:
       service: chat-ui
       middlewares: ["copilot-strip"]
       priority: 200
+
+    # --- RAG APIs (Host-agnostic, priority beats portal catch-all) ---
+    api-ingestion:
+      rule: "PathPrefix(`/api/v1/ingest`) || PathPrefix(`/api/v1/sources`) || PathPrefix(`/api/v1/documents`) || PathPrefix(`/api/v1/webhooks`)"
+      entryPoints: ["web"]
+      service: ingestion-api
+      priority: 100
+
+    api-query:
+      rule: "PathPrefix(`/api/v1/query`)"
+      entryPoints: ["web"]
+      service: query-api
+      priority: 100
+
+    api-chat:
+      rule: "PathPrefix(`/api/v1/chat`)"
+      entryPoints: ["web"]
+      service: query-api
+      priority: 100
+
+    api-management:
+      rule: "PathPrefix(`/api/v1/models`) || PathPrefix(`/api/v1/prompts`) || PathPrefix(`/api/v1/pipelines`) || PathPrefix(`/api/v1/eval`) || PathPrefix(`/api/v1/modules`) || PathPrefix(`/api/v1/pipeline-bindings`) || PathPrefix(`/api/v1/retrieval-targets`)"
+      entryPoints: ["web"]
+      service: management-api
+      priority: 100
 
   services:
     portal:
@@ -47,3 +72,18 @@ http:
       loadBalancer:
         servers:
           - url: "http://chat-ui:80"
+
+    ingestion-api:
+      loadBalancer:
+        servers:
+          - url: "http://ingestion-api:8100"
+
+    query-api:
+      loadBalancer:
+        servers:
+          - url: "http://query-api:8200"
+
+    management-api:
+      loadBalancer:
+        servers:
+          - url: "http://management-api:8300"
